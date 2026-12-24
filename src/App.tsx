@@ -11,7 +11,6 @@ import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { SmartPlusButton } from './components/SmartPlusButton';
 import { CreateTaskModal } from './screens/CreateTaskModal';
 import { GalleryUploadModal } from './screens/GalleryUploadModal';
-import { usePWAInstall } from './hooks/usePWAInstall';
 
 const AppContent: React.FC = () => {
   const [currentScreen, setCurrentScreen] = useState<Screen>('home');
@@ -22,7 +21,6 @@ const AppContent: React.FC = () => {
   const [eventToEdit, setEventToEdit] = useState<any>(null);
   const { user, isLoading } = useAuth();
   const { theme } = useTheme();
-  const { canInstall, isIOS, showBanner, promptInstall, dismissBanner } = usePWAInstall();
 
   // Handle PWA home screen / taskbar shortcut actions (?action=...)
   useEffect(() => {
@@ -72,7 +70,7 @@ const AppContent: React.FC = () => {
   return (
     <div
       data-theme={theme}
-      className="w-full min-h-screen relative overflow-x-hidden flex flex-col bg-m-base text-m-ink transition-colors duration-200"
+      className="w-full min-h-screen relative overflow-x-hidden flex flex-col bg-m-base text-m-ink"
     >
       {/* Main Content */}
       <div className="flex-1 w-full flex justify-center">
@@ -91,42 +89,6 @@ const AppContent: React.FC = () => {
           </div>
         </div>
       </div>
-
-      {/* Mobile / PC PWA Install Banner */}
-      {showBanner && (
-        <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md animate-pop-in">
-          <div className="m-card rounded-2xl px-3.5 py-2.5 flex items-center gap-3 bg-neo-lime text-[#111111]">
-            <img src="/pwa-192x192.png" alt="EventSync" className="size-9 rounded-xl border-2 border-[#111111] shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-black uppercase tracking-tight leading-tight">Install EventSync</p>
-              <p className="text-[11px] font-semibold opacity-80 truncate">
-                {canInstall
-                  ? 'Fast full-screen app for mobile & PC'
-                  : isIOS
-                    ? 'Tap Share → Add to Home Screen'
-                    : 'Use as a standalone app'}
-              </p>
-            </div>
-            {canInstall && (
-              <button
-                type="button"
-                onClick={promptInstall}
-                className="px-3 py-1.5 rounded-lg bg-[#111111] text-white text-[11px] font-black uppercase tracking-wider shrink-0 active:scale-95 transition-transform"
-              >
-                Install
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={dismissBanner}
-              aria-label="Dismiss install banner"
-              className="size-7 rounded-lg flex items-center justify-center hover:bg-black/10 shrink-0"
-            >
-              <span className="material-symbols-outlined text-[16px]">close</span>
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Floating Bottom Dock (Safe-Area Aware) */}
       <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 pointer-events-auto w-[calc(100%-1.5rem)] sm:w-[calc(100%-2rem)] max-w-md">

@@ -682,21 +682,42 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
 
       {/* Calendar Modal */}
       {isCalendarOpen && (
-        <div className="m-backdrop z-50 flex items-center justify-center p-4 animate-fade-in">
-          <div className="m-sheet rounded-2xl p-5 w-full max-w-sm animate-pop-in flex flex-col max-h-[82vh]">
-            <div className="flex items-center justify-between mb-4 shrink-0">
-              <h3 className="text-base font-black uppercase text-m-ink tracking-tight">
+        <div
+          className="m-backdrop z-[65] flex items-center justify-center p-4 animate-fade-in"
+          onClick={() => setIsCalendarOpen(false)}
+        >
+          <div
+            className="m-sheet rounded-2xl p-5 w-full max-w-sm animate-pop-in flex flex-col max-h-[82dvh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 mb-4 shrink-0">
+              <h3 className="text-base font-black uppercase text-m-ink tracking-tight truncate">
                 {currentMonth.toLocaleString('default', { month: 'long', year: 'numeric' })}
               </h3>
-              <div className="flex gap-1.5">
-                <button onClick={viewPrevMonth} className="m-btn-icon size-8">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={viewPrevMonth}
+                  aria-label="Previous month"
+                  className="m-btn-icon !size-8"
+                >
                   <span className="material-symbols-outlined text-[18px]">chevron_left</span>
                 </button>
-                <button onClick={viewNextMonth} className="m-btn-icon size-8">
+                <button
+                  type="button"
+                  onClick={viewNextMonth}
+                  aria-label="Next month"
+                  className="m-btn-icon !size-8"
+                >
                   <span className="material-symbols-outlined text-[18px]">chevron_right</span>
                 </button>
-                <button onClick={() => setIsCalendarOpen(false)} className="m-btn-icon size-8 bg-neo-coral text-white">
-                  <span className="material-symbols-outlined text-[17px]">close</span>
+                <button
+                  type="button"
+                  onClick={() => setIsCalendarOpen(false)}
+                  aria-label="Close calendar"
+                  className="size-8 rounded-lg bg-neo-coral text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center shrink-0 hover:brightness-95 active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[18px]">close</span>
                 </button>
               </div>
             </div>
@@ -746,8 +767,8 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
               </h4>
               {selectedDate ? (
                 (() => {
-                  const dayEvents = allEvents.filter(e => e.date === selectedDate);
-                  const dayTasks = tasks.filter(t => t.dueDate && t.dueDate.startsWith(selectedDate));
+                  const dayEvents = allEvents.filter(e => toLocalDateKey(e.date) === selectedDate);
+                  const dayTasks = tasks.filter(t => toLocalDateKey(t.dueDate) === selectedDate);
                   if (dayEvents.length === 0 && dayTasks.length === 0) return <p className="text-center text-m-ink-3 py-6 text-sm font-semibold">No plans on this date.</p>;
                   return (
                     <div className="space-y-2">

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface WelcomeScreenProps {
   onGoToLogin: () => void;
@@ -6,6 +7,17 @@ interface WelcomeScreenProps {
 }
 
 const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onGoToLogin, onGoToSignUp }) => {
+  const { canInstall, isIOS, showBanner, promptInstall, dismissBanner } = usePWAInstall();
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
+
+  const handleInstallClick = async () => {
+    if (canInstall) {
+      await promptInstall();
+    } else {
+      setShowInstallHelp((prev) => !prev);
+    }
+  };
+
   return (
     <div
       data-theme="light"
@@ -18,32 +30,32 @@ const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onGoToLogin, onGoToSignUp
     >
       {/* ===== NAVBAR ===== */}
       <header className="w-full sticky top-0 z-50 bg-[#F7F5EE]/95 backdrop-blur-sm border-b-2 border-[#111111]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 sm:h-[72px] flex items-center justify-between gap-3">
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 h-16 sm:h-[72px] flex items-center justify-between gap-4">
           {/* Brand */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 shrink">
             <img
               src="/pwa-192x192.png"
               alt="EventSync"
-              className="size-9 sm:size-10 rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] bg-[#F7F5EE] shrink-0"
+              className="size-8 sm:size-10 rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] bg-[#F7F5EE] shrink-0"
             />
-            <span className="text-lg sm:text-xl font-black uppercase tracking-tight text-[#111111]">
+            <span className="text-[15px] sm:text-xl font-black uppercase tracking-tight text-[#111111] truncate">
               EventSync
             </span>
           </div>
 
           {/* Auth Buttons */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onGoToLogin}
-              className="h-9 sm:h-10 px-3.5 sm:px-5 bg-white text-[#111111] text-xs font-black uppercase tracking-wider rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] hover:bg-[#EFECE2] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all"
+              className="h-9 sm:h-10 px-3 sm:px-5 bg-white text-[#111111] text-[11px] sm:text-xs font-black uppercase tracking-wider rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] hover:bg-[#EFECE2] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all whitespace-nowrap"
             >
               Log in
             </button>
             <button
               type="button"
               onClick={onGoToSignUp}
-              className="h-9 sm:h-10 px-3.5 sm:px-5 bg-[#D4F94E] text-[#111111] text-xs font-black uppercase tracking-wider rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] hover:bg-[#C2EB38] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all"
+              className="h-9 sm:h-10 px-3 sm:px-5 bg-[#D4F94E] text-[#111111] text-[11px] sm:text-xs font-black uppercase tracking-wider rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] hover:bg-[#C2EB38] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all whitespace-nowrap"
             >
               Sign up
             </button>
@@ -228,6 +240,52 @@ const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onGoToLogin, onGoToSignUp
           </div>
         </div>
       </footer>
+      {/* ===== INSTALL EVENTSYNC POPUP (Mobile & PC) ===== */}
+      {showBanner && (
+        <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-md animate-pop-in space-y-2">
+          {showInstallHelp && !canInstall && (
+            <div className="bg-white text-[#111111] border-2 border-[#111111] shadow-[4px_4px_0_#111111] rounded-2xl px-3.5 py-2.5 text-xs font-bold leading-snug">
+              {isIOS
+                ? 'On iPhone/iPad Safari: tap Share → Add to Home Screen.'
+                : 'On Chrome/Edge: click the Install icon in the address bar (or ⋮ → Install EventSync).'}
+            </div>
+          )}
+          <div className="bg-[#D4F94E] text-[#111111] border-2 border-[#111111] shadow-[5px_5px_0_#111111] rounded-2xl px-3.5 py-3 flex items-center gap-3">
+            <img
+              src="/pwa-192x192.png"
+              alt="EventSync"
+              className="size-10 rounded-xl border-2 border-[#111111] shrink-0"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-black uppercase tracking-tight leading-tight">
+                Install EventSync
+              </p>
+              <p className="text-[11px] font-semibold opacity-85 truncate mt-0.5">
+                {canInstall
+                  ? 'Fast full-screen app for mobile & PC'
+                  : isIOS
+                    ? 'Tap Share → Add to Home Screen'
+                    : 'Fast full-screen app for mobile & PC'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleInstallClick}
+              className="px-3.5 py-2 rounded-xl bg-[#2563EB] text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] text-[11px] font-black uppercase tracking-wider shrink-0 active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all"
+            >
+              Install
+            </button>
+            <button
+              type="button"
+              onClick={dismissBanner}
+              aria-label="Close install popup"
+              className="size-7 rounded-lg flex items-center justify-center hover:bg-black/10 shrink-0"
+            >
+              <span className="material-symbols-outlined text-[16px]">close</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

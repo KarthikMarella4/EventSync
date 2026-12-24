@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { supabase } from '../lib/supabase';
-import { usePWAInstall } from '../hooks/usePWAInstall';
 
 const compressAvatar = (file: File, maxSize = 512, quality = 0.82): Promise<Blob> =>
   new Promise((resolve, reject) => {
@@ -44,7 +43,6 @@ const REMINDER_STORAGE_KEY = 'eventsync_default_reminder';
 const ProfileScreen: React.FC = () => {
   const { user, logout, refreshProfile, setUserAvatar, signInWithGoogle } = useAuth();
   const { theme, setTheme } = useTheme();
-  const { canInstall, isInstalled, isIOS, promptInstall } = usePWAInstall();
   const [uploading, setUploading] = useState(false);
   const [previewAvatar, setPreviewAvatar] = useState<string | null>(null);
   const [uploadMessage, setUploadMessage] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -438,48 +436,6 @@ const ProfileScreen: React.FC = () => {
                 <span>{settingsMessage.text}</span>
               </div>
             )}
-
-            {/* Install App (PWA for Mobile & PC) */}
-            <div>
-              <h3 className="text-[11px] font-black text-m-ink-3 uppercase tracking-widest mb-2 px-0.5">
-                App & Install
-              </h3>
-              <div className="m-card rounded-2xl p-3.5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="size-9 rounded-xl bg-neo-cobalt text-white border-2 border-[#111111] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-[18px]">install_mobile</span>
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-sm font-black uppercase text-m-ink">EventSync App</p>
-                    <p className="text-xs font-semibold text-m-ink-3">
-                      {isInstalled
-                        ? 'Installed on this device'
-                        : canInstall
-                          ? 'Install for mobile & desktop'
-                          : isIOS
-                            ? 'Safari: Share → Add to Home Screen'
-                            : 'Open in Chrome or Edge to install'}
-                    </p>
-                  </div>
-                </div>
-                {isInstalled ? (
-                  <span className="px-2.5 py-1 rounded-full bg-neo-lime text-[#111111] border-2 border-[#111111] text-[10px] font-black uppercase tracking-wider shrink-0">
-                    Installed
-                  </span>
-                ) : canInstall ? (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const outcome = await promptInstall();
-                      if (outcome === 'accepted') showSettingsMsg('EventSync installed!');
-                    }}
-                    className="m-btn-primary px-3 py-1.5 rounded-xl text-[11px] font-black uppercase shrink-0"
-                  >
-                    Install
-                  </button>
-                ) : null}
-              </div>
-            </div>
 
             {/* Notifications & Reminders */}
             <div>

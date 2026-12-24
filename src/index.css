@@ -170,7 +170,7 @@
     background-color: var(--m-surface);
     border: 2px solid var(--m-border);
     box-shadow: var(--m-shadow-card);
-    transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
   }
   .m-card-interactive:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 var(--m-shadow-color); }
   .m-card-interactive:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--m-shadow-color); }

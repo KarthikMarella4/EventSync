@@ -86,7 +86,7 @@ export const usePWAInstall = () => {
     canInstall: Boolean(deferredPrompt) && !isInstalled,
     isInstalled,
     isIOS: isIOS && !isInstalled,
-    showBanner: !isInstalled && !dismissed && (Boolean(deferredPrompt) || isIOS),
+    showBanner: !isInstalled && !dismissed,
     promptInstall,
     dismissBanner,
   };

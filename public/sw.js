@@ -1,14 +1,14 @@
-/* EventSync Service Worker (v2)
+/* EventSync Service Worker (v8)
  *
- * - Pre-caches app shell & PWA icons for fast repeat launches on mobile & PC.
- * - Network-first for HTML navigations (offline reload falls back to cached shell).
- * - Stale-while-revalidate for same-origin static assets (JS, CSS, images).
+ * - Network-first for HTML & JS/CSS so users ALWAYS see the latest deployed version
+ *   when online (never stuck on old cached files after a push!).
+ * - Falls back to cache when offline so the PWA shell still opens without internet.
  * - Never caches Supabase / Google API calls (always live network).
  * - Handles notification clicks by focusing or opening EventSync.
  */
 
-const SHELL_CACHE = 'eventsync-shell-v6';
-const ASSET_CACHE = 'eventsync-assets-v6';
+const SHELL_CACHE = 'eventsync-shell-v8';
+const ASSET_CACHE = 'eventsync-assets-v8';
 const PRECACHE_URLS = [
   '/',
   '/manifest.webmanifest',
@@ -46,6 +46,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   // Only handle same-origin requests; never intercept Supabase/Google APIs
   if (url.origin !== self.location.origin) return;
+  // Never cache local dev server requests
+  if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') return;
 
   // Navigation requests: network-first with cached shell fallback
   if (request.mode === 'navigate') {
@@ -63,7 +65,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin static assets: stale-while-revalidate for snappy mobile loads
+  // Same-origin static assets: network-first so updates show immediately, cache fallback offline
   const isStatic =
     url.pathname.startsWith('/assets/') ||
     url.pathname.endsWith('.png') ||
@@ -76,18 +78,15 @@ self.addEventListener('fetch', (event) => {
 
   if (isStatic) {
     event.respondWith(
-      caches.open(ASSET_CACHE).then(async (cache) => {
-        const cached = await cache.match(request);
-        const networkFetch = fetch(request)
-          .then((response) => {
-            if (response && response.ok) {
-              cache.put(request, response.clone());
-            }
-            return response;
-          })
-          .catch(() => cached);
-        return cached || networkFetch;
-      })
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(ASSET_CACHE).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request).then((cached) => cached ?? Response.error()))
     );
   }
 });

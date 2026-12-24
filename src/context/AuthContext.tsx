@@ -16,8 +16,32 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const CACHED_USER_KEY = 'eventsync_cached_user';
 const PROFILE_FETCH_TIMEOUT_MS = 4000;
 const SESSION_INIT_TIMEOUT_MS = 8000;
+
+const readCachedUser = (): User | null => {
+  try {
+    const raw = localStorage.getItem(CACHED_USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.id === 'string' && parsed.isAuthenticated) {
+      return parsed as User;
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
+  return null;
+};
+
+const writeCachedUser = (u: User | null) => {
+  try {
+    if (u) localStorage.setItem(CACHED_USER_KEY, JSON.stringify(u));
+    else localStorage.removeItem(CACHED_USER_KEY);
+  } catch {
+    // Ignore storage quota errors
+  }
+};
 
 /** Rejects instead of hanging forever if the network stalls. */
 const withTimeout = <T,>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> =>
@@ -61,12 +85,33 @@ export const getAuthRedirectUrl = (): string => {
 };
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const userRef = React.useRef<User | null>(null);
-  useEffect(() => {
-    userRef.current = user;
-  }, [user]);
+  // Hydrate immediately from localStorage so refresh is instant (0ms) and never flashes logout
+  const [user, setUserState] = useState<User | null>(() => readCachedUser());
+  const [isLoading, setIsLoading] = useState(false);
+  const userRef = React.useRef<User | null>(user);
+
+  const setUser = useCallback((next: User | null | ((prev: User | null) => User | null)) => {
+    setUserState((prev) => {
+      const resolved = typeof next === 'function' ? next(prev) : next;
+      // Avoid redundant full-app re-renders when nothing actually changed
+      if (
+        prev &&
+        resolved &&
+        prev.id === resolved.id &&
+        prev.email === resolved.email &&
+        prev.name === resolved.name &&
+        prev.avatar === resolved.avatar &&
+        prev.occupation === resolved.occupation &&
+        prev.isAuthenticated === resolved.isAuthenticated
+      ) {
+        return prev;
+      }
+      if (prev === null && resolved === null) return prev;
+      userRef.current = resolved;
+      writeCachedUser(resolved);
+      return resolved;
+    });
+  }, []);
 
   /**
    * Makes sure a `profiles` row exists for this account.
@@ -156,18 +201,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     let mounted = true;
 
-    // Never leave the app stuck on the splash spinner if the network hangs.
-    const timeoutId = setTimeout(() => {
-      if (mounted) {
-        console.warn('Auth session check timed out; loading the app anyway.');
-        setIsLoading(false);
-      }
-    }, SESSION_INIT_TIMEOUT_MS);
-
     const adopt = async (sbUser: SupabaseUser) => {
-      await ensureProfileRow(sbUser);
-      const domainUser = await mapSupabaseUserToDomainUser(sbUser);
-      if (mounted) setUser(domainUser);
+      // Immediately reflect valid session without waiting for slow DB calls
+      const cached = userRef.current?.id === sbUser.id ? userRef.current : null;
+      if (mounted) {
+        setUser(
+          cached ?? {
+            id: sbUser.id,
+            email: sbUser.email ?? '',
+            isAuthenticated: true,
+            name: metadataName(sbUser),
+            occupation: 'Member',
+            avatar: metadataAvatar(sbUser),
+          }
+        );
+      }
+
+      // Refresh profile row & DB values in the background (non-blocking)
+      ensureProfileRow(sbUser).catch(() => {});
+      try {
+        const domainUser = await mapSupabaseUserToDomainUser(sbUser);
+        if (mounted) setUser(domainUser);
+      } catch {
+        // Keep current/cached user on transient network failure
+      }
     };
 
     (async () => {
@@ -176,17 +233,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           data: { session },
           error,
         } = await supabase.auth.getSession();
-        if (error) throw error;
+        if (error) {
+          console.warn('Session check warning (keeping cached state):', error.message);
+          return;
+        }
 
-        if (session?.user) await adopt(session.user);
-        else if (mounted) setUser(null);
+        if (session?.user) {
+          adopt(session.user);
+        } else if (mounted) {
+          // Only clear user when Supabase explicitly confirms there is no active session
+          setUser(null);
+        }
       } catch (error) {
         console.error('Session initialization failed:', error);
-        if (mounted) setUser(null);
+        // Do NOT log out on transient network/offline errors
       } finally {
         if (mounted) setIsLoading(false);
       }
     })();
+
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, session) => {
@@ -199,15 +264,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') {
-        // OAuth redirects back with the tokens in the URL fragment; the client
-        // has already consumed them, so drop the hash rather than leaving
-        // access tokens sitting in the address bar and in history.
         if (window.location.hash) {
           window.history.replaceState(null, '', window.location.pathname + window.location.search);
         }
 
         if (session?.user) {
-          await adopt(session.user);
+          adopt(session.user);
           if (mounted) setIsLoading(false);
         }
       }
@@ -215,10 +277,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return () => {
       mounted = false;
-      clearTimeout(timeoutId);
       subscription.unsubscribe();
     };
-  }, [ensureProfileRow, mapSupabaseUserToDomainUser]);
+  }, [ensureProfileRow, mapSupabaseUserToDomainUser, setUser]);
 
   const signUp = async (email: string, password: string, name: string) => {
     const redirectUrl = getAuthRedirectUrl();
@@ -287,7 +348,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const setUserAvatar = useCallback((avatarUrl: string | undefined) => {
     setUser((prev) => (prev ? { ...prev, avatar: avatarUrl } : prev));
-  }, []);
+  }, [setUser]);
 
   return (
     <AuthContext.Provider

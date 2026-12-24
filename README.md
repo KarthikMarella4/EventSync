@@ -1,6 +1,7 @@
 ### Welcome to our EventSync project
 
-<img width="951" height="482" alt="EventSync" src="https://github.com/user-attachments/assets/0f57cea6-fc1c-4845-a4ad-44908189eaff" />
+<img width="954" height="477" alt="EventSync" src="https://github.com/user-attachments/assets/f00fdeab-e442-44ce-adf1-f1c9e0573b70" />
+
 
 
 

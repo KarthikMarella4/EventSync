@@ -59,10 +59,16 @@ export async function sendNotification(
     if (state !== 'granted') return false;
   }
 
+  const defaultOptions: NotificationOptions = {
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    ...options,
+  };
+
   const registration = await ensureServiceWorker();
   if (registration) {
     try {
-      await registration.showNotification(title, { badge: '/favicon.png', ...options });
+      await registration.showNotification(title, defaultOptions);
       return true;
     } catch (error) {
       console.warn('Service worker notification failed, falling back:', error);
@@ -70,7 +76,7 @@ export async function sendNotification(
   }
 
   try {
-    new Notification(title, options);
+    new Notification(title, defaultOptions);
     return true;
   } catch (error) {
     console.error('Notification API error:', error);

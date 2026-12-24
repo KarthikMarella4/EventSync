@@ -5,12 +5,13 @@ import { useAuth } from '../context/AuthContext';
 interface GalleryUploadModalProps {
   onClose: () => void;
   onUploadComplete: () => void;
+  initialEventId?: string | null;
 }
 
-export const GalleryUploadModal: React.FC<GalleryUploadModalProps> = ({ onClose, onUploadComplete }) => {
+export const GalleryUploadModal: React.FC<GalleryUploadModalProps> = ({ onClose, onUploadComplete, initialEventId }) => {
   const { user } = useAuth();
   const [events, setEvents] = useState<any[]>([]);
-  const [selectedEventId, setSelectedEventId] = useState<string>('');
+  const [selectedEventId, setSelectedEventId] = useState<string>(initialEventId || '');
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -27,7 +28,11 @@ export const GalleryUploadModal: React.FC<GalleryUploadModalProps> = ({ onClose,
       if (error) throw error;
       if (data) {
         setEvents(data);
-        if (data.length > 0) setSelectedEventId(data[0].id);
+        if (initialEventId && data.some((e: any) => e.id === initialEventId)) {
+          setSelectedEventId(initialEventId);
+        } else if (data.length > 0) {
+          setSelectedEventId(data[0].id);
+        }
       }
     } catch (error) {
       console.error('Error fetching events:', error);
@@ -97,9 +102,8 @@ export const GalleryUploadModal: React.FC<GalleryUploadModalProps> = ({ onClose,
             <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3 mb-1.5">Photo</label>
             <div
               onClick={() => fileInputRef.current?.click()}
-              className={`w-full aspect-video rounded-2xl border border-dashed flex flex-col items-center justify-center cursor-pointer transition-colors overflow-hidden relative group ${
-                previewUrl ? 'border-m-line' : 'border-m-line bg-m-surface-2 hover:border-current'
-              }`}
+              className={`w-full aspect-video rounded-2xl border border-dashed flex flex-col items-center justify-center cursor-pointer transition-colors overflow-hidden relative group ${previewUrl ? 'border-m-line' : 'border-m-line bg-m-surface-2 hover:border-current'
+                }`}
             >
               {previewUrl ? (
                 <>

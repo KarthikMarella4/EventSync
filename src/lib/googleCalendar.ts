@@ -139,3 +139,93 @@ export const listCalendarEvents = async (providerToken: string, timeMin: string,
         return null;
     }
 };
+
+export interface GoogleCalendarInfo {
+    id: string;
+    summary: string;
+    primary?: boolean;
+    backgroundColor?: string;
+    accessRole?: string;
+}
+
+export const SYNCED_CALENDARS_KEY = 'eventsync_synced_calendars';
+
+export const getEnabledCalendarIds = (): string[] => {
+    try {
+        const raw = localStorage.getItem(SYNCED_CALENDARS_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+};
+
+export const setEnabledCalendarIds = (ids: string[]) => {
+    try {
+        localStorage.setItem(SYNCED_CALENDARS_KEY, JSON.stringify(ids));
+        window.dispatchEvent(new CustomEvent('eventsync:calendars-updated', { detail: ids }));
+    } catch {
+        // ignore storage errors
+    }
+};
+
+export const listUserCalendars = async (providerToken: string): Promise<GoogleCalendarInfo[] | null> => {
+    try {
+        const response = await fetch('https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader', {
+            headers: {
+                'Authorization': `Bearer ${providerToken}`,
+            },
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            console.error('CalendarList API Error:', data);
+            return null;
+        }
+        return (data.items || []).map((c: any) => ({
+            id: c.id,
+            summary: c.summaryOverride || c.summary || 'Calendar',
+            primary: Boolean(c.primary),
+            backgroundColor: c.backgroundColor || '#2563EB',
+            accessRole: c.accessRole,
+        }));
+    } catch (error) {
+        console.error('Error in listUserCalendars:', error);
+        return null;
+    }
+};
+
+export const listEventsForCalendar = async (
+    calendarId: string,
+    providerToken: string,
+    timeMin: string,
+    timeMax: string
+) => {
+    try {
+        const params = new URLSearchParams({
+            timeMin,
+            timeMax,
+            singleEvents: 'true',
+            orderBy: 'startTime',
+            maxResults: '250',
+        });
+        const encodedId = encodeURIComponent(calendarId);
+        const response = await fetch(
+            `https://www.googleapis.com/calendar/v3/calendars/${encodedId}/events?${params.toString()}`,
+            {
+                headers: {
+                    'Authorization': `Bearer ${providerToken}`,
+                },
+            }
+        );
+        const data = await response.json();
+        if (!response.ok) {
+            console.error(`Calendar (${calendarId}) List Error:`, data);
+            return null;
+        }
+        return data.items || [];
+    } catch (error) {
+        console.error(`Error in listEventsForCalendar (${calendarId}):`, error);
+        return null;
+    }
+};

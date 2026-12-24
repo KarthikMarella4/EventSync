@@ -73,22 +73,22 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
 
   const markAllRead = useCallback(async () => {
     if (!user) return;
-    const { data, error: updateError } = await supabase
+    // Optimistically clear unread UI + red dot immediately
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    onChanged?.();
+
+    const { error: updateError } = await supabase
       .from('notifications')
       .update({ is_read: true })
       .eq('user_id', user.id)
-      .eq('is_read', false)
-      .select('id');
+      .eq('is_read', false);
 
     if (updateError) {
       setError(updateError.message);
-      return;
-    }
-    if (data && data.length > 0) {
-      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      void fetchNotifications();
       onChanged?.();
     }
-  }, [user, onChanged]);
+  }, [user, onChanged, fetchNotifications]);
 
   useEffect(() => {
     if (isOpen && user) void fetchNotifications();

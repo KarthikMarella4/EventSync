@@ -19,6 +19,7 @@ const AppContent: React.FC = () => {
   const [showCreateTaskModal, setShowCreateTaskModal] = useState(false);
   const [targetDate, setTargetDate] = useState<string | null>(null);
   const [eventToEdit, setEventToEdit] = useState<any>(null);
+  const [uploadEventId, setUploadEventId] = useState<string | null>(null);
   const { user, isLoading } = useAuth();
   const { theme } = useTheme();
 
@@ -76,7 +77,14 @@ const AppContent: React.FC = () => {
       <div className="flex-1 w-full flex justify-center">
         <div className="w-full max-w-6xl min-h-screen">
           <div style={{ display: currentScreen === 'home' ? 'block' : 'none' }} className="h-full">
-            <HomeScreen onNavigate={(s) => setCurrentScreen(s)} initialSelectedDate={targetDate} />
+            <HomeScreen
+              onNavigate={(s) => setCurrentScreen(s)}
+              initialSelectedDate={targetDate}
+              onSyncPhotos={(eventId) => {
+                setUploadEventId(eventId);
+                setShowUploadModal(true);
+              }}
+            />
           </div>
           <div style={{ display: currentScreen === 'dashboard' ? 'block' : 'none' }} className="h-full">
             <DashboardScreen onEditEvent={handleEditEvent} />
@@ -107,7 +115,7 @@ const AppContent: React.FC = () => {
             <SmartPlusButton
               onCreateEvent={() => { setEventToEdit(null); setShowCreateModal(true); }}
               onCreateTask={() => setShowCreateTaskModal(true)}
-              onAddPhoto={() => setShowUploadModal(true)}
+              onAddPhoto={() => { setUploadEventId(null); setShowUploadModal(true); }}
             />
           </div>
 
@@ -156,8 +164,10 @@ const AppContent: React.FC = () => {
       {/* Gallery Upload Modal */}
       {showUploadModal && (
         <GalleryUploadModal
-          onClose={() => setShowUploadModal(false)}
+          initialEventId={uploadEventId}
+          onClose={() => { setShowUploadModal(false); setUploadEventId(null); }}
           onUploadComplete={() => {
+            setUploadEventId(null);
             setCurrentScreen('gallery');
           }}
         />

@@ -4,7 +4,13 @@ import { Event, Screen, Task } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { supabase } from '../lib/supabase';
-import { deleteCalendarEvent, listCalendarEvents } from '../lib/googleCalendar';
+import {
+  deleteCalendarEvent,
+  getEnabledCalendarIds,
+  listCalendarEvents,
+  listEventsForCalendar,
+  listUserCalendars,
+} from '../lib/googleCalendar';
 import { deleteGoogleTask, listGoogleTasks, updateGoogleTask } from '../lib/googleTasks';
 import { ReminderButton } from '../components/ReminderButton';
 import { TaskItem } from '../components/TaskItem';
@@ -15,6 +21,7 @@ import { InvitesModal } from './InvitesModal';
 interface HomeScreenProps {
   onNavigate: (screen: Screen) => void;
   initialSelectedDate?: string | null;
+  onSyncPhotos?: (eventId: string) => void;
 }
 
 const getPassCode = (id: string) => {
@@ -34,21 +41,99 @@ const getDateParts = (dateStr: string) => {
   };
 };
 
-const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate }) => {
+const readCachedList = <T,>(key: string): T[] => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+const writeCachedList = (key: string, items: unknown[]) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // ignore storage quota errors
+  }
+};
+
+const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate, onSyncPhotos }) => {
   const { user } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [allEvents, setAllEvents] = useState<Event[]>([]);
+  const eventsCacheKey = user?.id ? `eventsync_events_${user.id}` : '';
+  const tasksCacheKey = user?.id ? `eventsync_tasks_${user.id}` : '';
+  const extEventsCacheKey = user?.id ? `eventsync_ext_events_${user.id}` : '';
+
+  const [allEvents, setAllEvents] = useState<Event[]>(() =>
+    user?.id ? readCachedList<Event>(`eventsync_events_${user.id}`) : []
+  );
+  const [externalEvents, setExternalEvents] = useState<Event[]>(() => {
+    if (!user?.id) return [];
+    return readCachedList<Event>(`eventsync_ext_events_${user.id}`).map((ev) => {
+      if (ev.imageUrl && (ev.imageUrl.includes('picsum.photos/seed/f1event') || ev.imageUrl.includes('f1-calendar'))) {
+        const isF1 = /\b(f1|formula\s*1)\b/i.test(`${ev.category || ''} ${ev.title || ''}`);
+        return { ...ev, imageUrl: isF1 ? '/f1-logo.png' : '/gcal-calendar.svg' };
+      }
+      return ev;
+    });
+  });
+
+  const combinedEvents = useMemo(() => [...allEvents, ...externalEvents], [allEvents, externalEvents]);
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllFeatured, setShowAllFeatured] = useState(false);
   const [featuredEvents, setFeaturedEvents] = useState<Event[]>([]);
   const [recommendedEvents, setRecommendedEvents] = useState<Event[]>([]);
 
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [tasks, setTasks] = useState<Task[]>(() =>
+    user?.id ? readCachedList<Task>(`eventsync_tasks_${user.id}`) : []
+  );
+
+  // Keep localStorage cache in sync with every create / update / delete / Google sync
+  useEffect(() => {
+    if (!eventsCacheKey) return;
+    writeCachedList(eventsCacheKey, allEvents);
+  }, [allEvents, eventsCacheKey]);
+
+  useEffect(() => {
+    if (!tasksCacheKey) return;
+    writeCachedList(tasksCacheKey, tasks);
+  }, [tasks, tasksCacheKey]);
+
+  // Hydrate immediately if user switches or loads after initial render
+  useEffect(() => {
+    if (!user?.id) return;
+    const cachedEvents = readCachedList<Event>(`eventsync_events_${user.id}`);
+    const cachedTasks = readCachedList<Task>(`eventsync_tasks_${user.id}`);
+    if (cachedEvents.length > 0) setAllEvents((prev) => (prev.length === 0 ? cachedEvents : prev));
+    if (cachedTasks.length > 0) setTasks((prev) => (prev.length === 0 ? cachedTasks : prev));
+  }, [user?.id]);
   const [eventToDelete, setEventToDelete] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [showTicketsModal, setShowTicketsModal] = useState(false);
+
+  const fetchUnreadNotifications = React.useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const { count, error } = await supabase
+        .from('notifications')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', user.id)
+        .eq('is_read', false);
+      if (!error) setUnreadNotifications(count || 0);
+    } catch {
+      // ignore count fetch errors
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    fetchUnreadNotifications();
+  }, [fetchUnreadNotifications]);
   const [showInvitesModal, setShowInvitesModal] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const isSyncingRef = useRef(false);
@@ -75,23 +160,115 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
 
+  const fetchExternalCalendarEvents = React.useCallback(async () => {
+    const enabledIds = getEnabledCalendarIds();
+    if (enabledIds.length === 0) {
+      setExternalEvents([]);
+      if (extEventsCacheKey) writeCachedList(extEventsCacheKey, []);
+      return;
+    }
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.provider_token;
+      if (!token) return;
+
+      const start = new Date();
+      start.setMonth(start.getMonth() - 1);
+      const end = new Date();
+      end.setMonth(end.getMonth() + 6);
+
+      const calList = await listUserCalendars(token);
+      const calMeta = new Map((calList || []).map((c) => [c.id, c]));
+
+      const results = await Promise.all(
+        enabledIds.map((id) => listEventsForCalendar(id, token, start.toISOString(), end.toISOString()))
+      );
+
+      const merged: Event[] = [];
+      results.forEach((items, idx) => {
+        if (!items) return;
+        const calId = enabledIds[idx];
+        const calName = calMeta.get(calId)?.summary || 'Google Calendar';
+        items.forEach((ge: any) => {
+          if (!ge?.id || ge.status === 'cancelled') return;
+          const rawStart = ge.start?.dateTime || ge.start?.date;
+          if (!rawStart) return;
+          const isAllDay = !ge.start?.dateTime;
+          let dateStr = '';
+          let timeStr = '';
+          if (isAllDay) {
+            dateStr = rawStart.slice(0, 10);
+            timeStr = '00:00';
+          } else {
+            const dt = new Date(rawStart);
+            dateStr = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+            timeStr = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+          }
+          const isF1 = /\b(f1|formula\s*1)\b/i.test(`${calName} ${ge.summary || ''}`);
+          merged.push({
+            id: `gcal:${calId}:${ge.id}`,
+            title: ge.summary || 'Event',
+            date: dateStr,
+            time: timeStr,
+            location: ge.location || calName,
+            imageUrl: isF1 ? '/f1-logo.png' : '/gcal-calendar.svg',
+            category: calName,
+            creatorId: 'google-calendar',
+            googleCalendarEventId: ge.id,
+          });
+        });
+      });
+
+      setExternalEvents(merged);
+      if (extEventsCacheKey) writeCachedList(extEventsCacheKey, merged);
+    } catch (err) {
+      console.error('External calendar sync error:', err);
+    }
+  }, [extEventsCacheKey]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    fetchExternalCalendarEvents();
+    const handler = () => {
+      void fetchExternalCalendarEvents();
+    };
+    window.addEventListener('eventsync:calendars-updated', handler);
+    return () => window.removeEventListener('eventsync:calendars-updated', handler);
+  }, [user?.id, fetchExternalCalendarEvents]);
+
   const thisWeekEvents = useMemo(() => {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const weekFromNow = new Date(startOfToday);
     weekFromNow.setDate(weekFromNow.getDate() + 7);
     weekFromNow.setHours(23, 59, 59, 999);
-    return allEvents.filter(e => {
+    return combinedEvents.filter(e => {
       const [y, m, d] = (e.date || '').split('-').map(Number);
       if (!y || !m || !d) return false;
       const ed = new Date(y, m - 1, d);
       return ed >= startOfToday && ed <= weekFromNow;
     });
-  }, [allEvents]);
+  }, [combinedEvents]);
+
+  const thisWeekTasks = useMemo(() => {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const weekFromNow = new Date(startOfToday);
+    weekFromNow.setDate(weekFromNow.getDate() + 7);
+    weekFromNow.setHours(23, 59, 59, 999);
+    return tasks.filter(t => {
+      if (!t.dueDate) return false;
+      const key = toLocalDateKey(t.dueDate);
+      const [y, m, d] = key.split('-').map(Number);
+      if (!y || !m || !d) return false;
+      const td = new Date(y, m - 1, d);
+      return td >= startOfToday && td <= weekFromNow;
+    });
+  }, [tasks]);
 
   const selectedDateEvents = useMemo(
-    () => (selectedDate ? allEvents.filter(e => toLocalDateKey(e.date) === selectedDate) : []),
-    [allEvents, selectedDate]
+    () => (selectedDate ? combinedEvents.filter(e => toLocalDateKey(e.date) === selectedDate) : []),
+    [combinedEvents, selectedDate]
   );
 
   const selectedDateTasks = useMemo(
@@ -157,6 +334,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
       .channel('public:data')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'events' }, () => fetchEvents(false))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, () => fetchTasks(false))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => fetchUnreadNotifications())
       .subscribe();
 
     const handleVisibilityOrFocus = () => {
@@ -210,6 +388,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
       if (error) throw error;
       const mappedTasks = (data || []).map(mapTaskRow);
       setTasks(mappedTasks);
+      if (tasksCacheKey) writeCachedList(tasksCacheKey, mappedTasks);
       if (shouldSync) {
         syncGoogleTasks(mappedTasks);
         syncGoogleEvents(undefined, mappedTasks);
@@ -252,8 +431,19 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
       setFeaturedEvents(filtered);
       setRecommendedEvents([]);
     } else {
+      const now = new Date();
+      const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       setFeaturedEvents(filtered.slice(0, 3));
-      setRecommendedEvents(filtered.slice(3));
+      // Only show upcoming / today events in "More Passes" (exclude completed/past events)
+      setRecommendedEvents(
+        filtered
+          .slice(3)
+          .filter(e => {
+            const key = toLocalDateKey(e.date);
+            return !key || key >= todayKey;
+          })
+          .sort((a, b) => toLocalDateKey(a.date).localeCompare(toLocalDateKey(b.date)))
+      );
     }
   }, [allEvents, searchQuery, showAllFeatured]);
 
@@ -278,6 +468,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
     }
     const mappedEvents = (data || []).map(mapEventRow);
     setAllEvents(mappedEvents);
+    if (eventsCacheKey) writeCachedList(eventsCacheKey, mappedEvents);
     if (shouldSync) {
       syncGoogleEvents(mappedEvents);
     }
@@ -449,7 +640,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
     const dayStr = String(day).padStart(2, '0');
     const dateStr = `${year}-${month}-${dayStr}`;
     return {
-      hasEvent: allEvents.some(e => e.date === dateStr),
+      hasEvent: combinedEvents.some(e => e.date === dateStr),
       hasTask: tasks.some(t => t.dueDate && t.dueDate.startsWith(dateStr)),
     };
   };
@@ -579,7 +770,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
   const dateHasActivity = (d: Date) => {
     const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     return {
-      hasEvent: allEvents.some(e => toLocalDateKey(e.date) === dateStr),
+      hasEvent: combinedEvents.some(e => toLocalDateKey(e.date) === dateStr),
       hasTask: tasks.some(t => toLocalDateKey(t.dueDate) === dateStr),
     };
   };
@@ -607,18 +798,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
 
         {/* Center Info */}
         <div className="flex-1 min-w-0 p-3 flex flex-col justify-center gap-1">
-          <div className="flex items-start justify-between gap-2">
-            <h3 className="text-sm font-black uppercase tracking-tight text-m-ink truncate">{event.title}</h3>
-            {user?.id === event.creatorId && (
-              <button
-                onClick={(e) => { e.stopPropagation(); setEventToDelete(event.id); }}
-                className="text-m-ink-3 hover:text-[#FF5C39] shrink-0"
-                title="Delete"
-              >
-                <span className="material-symbols-outlined text-[16px]">delete</span>
-              </button>
-            )}
-          </div>
+          <h3 className="text-sm font-black uppercase tracking-tight text-m-ink truncate">{event.title}</h3>
           <p className="text-xs font-semibold text-m-ink-3 truncate tabular-nums">
             {formatTime(event.time)} · {event.location}
           </p>
@@ -767,7 +947,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
               </h4>
               {selectedDate ? (
                 (() => {
-                  const dayEvents = allEvents.filter(e => toLocalDateKey(e.date) === selectedDate);
+                  const dayEvents = combinedEvents.filter(e => toLocalDateKey(e.date) === selectedDate);
                   const dayTasks = tasks.filter(t => toLocalDateKey(t.dueDate) === selectedDate);
                   if (dayEvents.length === 0 && dayTasks.length === 0) return <p className="text-center text-m-ink-3 py-6 text-sm font-semibold">No plans on this date.</p>;
                   return (
@@ -810,9 +990,6 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
                             <h5 className={`text-xs font-black uppercase truncate ${task.isCompleted ? 'text-m-ink-3 line-through' : 'text-m-ink'}`}>{task.title}</h5>
                             <p className="text-[11px] font-bold text-m-ink-3">Task</p>
                           </div>
-                          <button onClick={(e) => { e.stopPropagation(); confirmTaskDelete(task.id); }} className="p-1 text-m-ink-3 hover:text-[#FF5C39]">
-                            <span className="material-symbols-outlined text-[16px]">delete</span>
-                          </button>
                         </div>
                       ))}
                     </div>
@@ -844,12 +1021,19 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
             </button>
             <button
               onClick={() => setShowNotifications(!showNotifications)}
+              aria-label="Notifications"
               className={`m-btn-icon relative ${showNotifications ? '!bg-neo-lime !text-[#111111]' : ''}`}
             >
               <span className="material-symbols-outlined text-[18px]">notifications</span>
-              <span className="absolute -top-1 -right-1 size-2.5 bg-neo-coral border border-[#111111] rounded-full" />
+              {unreadNotifications > 0 && (
+                <span className="absolute -top-1 -right-1 size-2.5 bg-neo-coral border border-[#111111] rounded-full" />
+              )}
             </button>
-            <NotificationCenter isOpen={showNotifications} onClose={() => setShowNotifications(false)} />
+            <NotificationCenter
+              isOpen={showNotifications}
+              onClose={() => setShowNotifications(false)}
+              onChanged={fetchUnreadNotifications}
+            />
           </div>
         </div>
       </header>
@@ -935,28 +1119,19 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
 
                       {/* Top Row: Category + Status Tag + Pass Code + Controls */}
                       <div className="relative z-10 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                           <span className={`${statusTag.cls} border-2 border-[#111111] shadow-[2px_2px_0_#111111] rounded-lg px-2 py-0.5 text-[10px] font-black uppercase tracking-wider shrink-0`}>
                             {statusTag.label}
                           </span>
-                          <span className={`${pillBg} border-2 border-[#111111] shadow-[2px_2px_0_#111111] rounded-lg px-2 py-0.5 text-[10px] font-black uppercase tracking-wider truncate`}>
+                          <span className={`${pillBg} border-2 border-[#111111] shadow-[2px_2px_0_#111111] rounded-lg px-2 py-0.5 text-[10px] font-black uppercase tracking-wider shrink-0 max-w-[130px] truncate`}>
                             {event.category || 'FEATURED'}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[10px] font-bold text-white bg-black/55 border border-white/25 rounded-md px-2 py-0.5 tracking-wider">
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="hidden sm:inline-block font-mono text-[10px] font-bold text-white bg-black/55 border border-white/25 rounded-md px-2 py-0.5 tracking-wider">
                             {getPassCode(event.id)}
                           </span>
                           <ReminderButton eventId={event.id} googleEventId={event.googleCalendarEventId} className="scale-90" />
-                          {user?.id === event.creatorId && (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); setEventToDelete(event.id); }}
-                              className="size-7 rounded-lg border-2 border-[#111111] bg-neo-coral text-white flex items-center justify-center shadow-[2px_2px_0_#111111]"
-                              title="Delete"
-                            >
-                              <span className="material-symbols-outlined text-[15px]">delete</span>
-                            </button>
-                          )}
                         </div>
                       </div>
 
@@ -980,10 +1155,15 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
                     </div>
 
                     {/* Perforation Divider + Bottom Barcode Stub */}
-                    <div className="ticket-perf shrink-0 px-4 py-2.5 flex items-center justify-between gap-3 bg-m-surface">
-                      <div className="barcode-h h-7 flex-1 max-w-[115px] rounded-[1px] opacity-90" />
+                    <div className="ticket-perf shrink-0 px-4 py-2.5 flex items-center justify-between gap-2.5 bg-m-surface">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <div className="barcode-h h-7 w-20 sm:w-28 shrink-0 rounded-[1px] opacity-90" />
+                        <span className="sm:hidden font-mono text-[10px] font-black text-m-ink-3 tracking-wider shrink-0">
+                          {getPassCode(event.id)}
+                        </span>
+                      </div>
                       <button
-                        onClick={() => onNavigate('gallery')}
+                        onClick={() => (onSyncPhotos ? onSyncPhotos(event.id) : onNavigate('gallery'))}
                         className="bg-neo-cobalt border-2 border-[#111111] shadow-[2px_2px_0_#111111] hover:translate-x-[-1px] hover:translate-y-[-1px] hover:shadow-[3px_3px_0_#111111] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shrink-0"
                       >
                         <span>Sync Photos</span>
@@ -1040,37 +1220,37 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
             <button
               type="button"
               onClick={() => setActiveFilter(prev => prev === 'this_week' ? 'all' : 'this_week')}
-              className={`m-card rounded-2xl p-3 text-left transition-all cursor-pointer ${
+              className={`rounded-2xl p-3 text-left border-2 border-[#111111] cursor-pointer ${
                 activeFilter === 'this_week'
                   ? 'bg-neo-cobalt text-white -translate-y-0.5 shadow-[5px_5px_0_#111111]'
-                  : 'hover:-translate-y-0.5'
+                  : 'm-card hover:-translate-y-0.5'
               }`}
             >
-              <p className={`text-[10px] font-black uppercase tracking-widest ${activeFilter === 'this_week' ? 'text-white/85' : 'text-m-ink-3'}`}>This Week</p>
-              <p className={`text-2xl font-black tabular-nums mt-0.5 leading-none ${activeFilter === 'this_week' ? 'text-white' : 'text-m-ink'}`}>{thisWeekEvents.length}</p>
+              <p className={`text-[10px] font-black uppercase tracking-widest ${activeFilter === 'this_week' ? 'text-white/90' : 'text-[#3B82F6]'}`}>This Week</p>
+              <p className={`text-2xl font-black tabular-nums mt-0.5 leading-none ${activeFilter === 'this_week' ? 'text-white' : 'text-m-ink'}`}>{thisWeekEvents.length + thisWeekTasks.length}</p>
             </button>
             <button
               type="button"
               onClick={() => setActiveFilter(prev => prev === 'pending' ? 'all' : 'pending')}
-              className={`m-card rounded-2xl p-3 text-left transition-all cursor-pointer ${
+              className={`rounded-2xl p-3 text-left border-2 border-[#111111] cursor-pointer ${
                 activeFilter === 'pending'
                   ? 'bg-neo-coral text-white -translate-y-0.5 shadow-[5px_5px_0_#111111]'
-                  : 'hover:-translate-y-0.5'
+                  : 'm-card hover:-translate-y-0.5'
               }`}
             >
-              <p className={`text-[10px] font-black uppercase tracking-widest ${activeFilter === 'pending' ? 'text-white/85' : 'text-[#FF5C39]'}`}>Pending</p>
+              <p className={`text-[10px] font-black uppercase tracking-widest ${activeFilter === 'pending' ? 'text-white/90' : 'text-[#FF5C39]'}`}>Pending</p>
               <p className={`text-2xl font-black tabular-nums mt-0.5 leading-none ${activeFilter === 'pending' ? 'text-white' : 'text-m-ink'}`}>{stats.pendingTasks}</p>
             </button>
             <button
               type="button"
               onClick={() => setActiveFilter(prev => prev === 'done' ? 'all' : 'done')}
-              className={`m-card rounded-2xl p-3 text-left transition-all cursor-pointer ${
+              className={`rounded-2xl p-3 text-left border-2 border-[#111111] cursor-pointer ${
                 activeFilter === 'done'
                   ? 'bg-neo-lime text-[#111111] -translate-y-0.5 shadow-[5px_5px_0_#111111]'
-                  : 'hover:-translate-y-0.5'
+                  : 'm-card hover:-translate-y-0.5'
               }`}
             >
-              <p className={`text-[10px] font-black uppercase tracking-widest ${activeFilter === 'done' ? 'text-[#111111]/80' : 'text-emerald-600'}`}>Done</p>
+              <p className={`text-[10px] font-black uppercase tracking-widest ${activeFilter === 'done' ? 'text-[#111111]/85' : 'text-emerald-600'}`}>Done</p>
               <p className={`text-2xl font-black tabular-nums mt-0.5 leading-none ${activeFilter === 'done' ? 'text-[#111111]' : 'text-m-ink'}`}>{stats.completedTasks}</p>
             </button>
           </section>
@@ -1128,7 +1308,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
                     : activeFilter === 'date' ? 'bg-neo-cobalt'
                     : 'bg-neo-lime'
                 }`} />
-                {activeFilter === 'this_week' && `This Week (${thisWeekEvents.length})`}
+                {activeFilter === 'this_week' && `This Week (${thisWeekEvents.length + thisWeekTasks.length})`}
                 {activeFilter === 'pending' && `Pending Tasks (${stats.pendingTasks})`}
                 {activeFilter === 'done' && `Completed Tasks (${stats.completedTasks})`}
                 {activeFilter === 'date' && `${formatSelectedDateLabel(selectedDate)} (${selectedDateEvents.length + selectedDateTasks.length})`}
@@ -1165,16 +1345,35 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
               </div>
             )}
 
-            {/* This Week Events View */}
+            {/* This Week Events + Tasks View */}
             {activeFilter === 'this_week' && (
-              <div className="flex flex-col gap-2.5">
-                {thisWeekEvents.length === 0 ? (
+              <div className="space-y-3">
+                {thisWeekEvents.length === 0 && thisWeekTasks.length === 0 ? (
                   <div className="m-card rounded-2xl p-6 text-center">
-                    <p className="text-sm font-black uppercase text-m-ink">No Events This Week</p>
-                    <p className="text-xs font-semibold text-m-ink-3 mt-0.5">Nothing scheduled in the next 7 days.</p>
+                    <p className="text-sm font-black uppercase text-m-ink">Nothing This Week</p>
+                    <p className="text-xs font-semibold text-m-ink-3 mt-0.5">No events or tasks scheduled in the next 7 days.</p>
                   </div>
                 ) : (
-                  thisWeekEvents.map((event, idx) => renderCompactTicketStub(event, idx))
+                  <>
+                    {thisWeekEvents.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-m-ink-3 px-0.5">
+                          Events ({thisWeekEvents.length})
+                        </p>
+                        {thisWeekEvents.map((event, idx) => renderCompactTicketStub(event, idx))}
+                      </div>
+                    )}
+                    {thisWeekTasks.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-m-ink-3 px-0.5">
+                          Tasks ({thisWeekTasks.length})
+                        </p>
+                        {thisWeekTasks.map(task => (
+                          <TaskItem key={task.id} task={task} onUpdate={handleTaskUpdate} onDelete={confirmTaskDelete} />
+                        ))}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}

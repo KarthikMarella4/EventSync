@@ -7,8 +7,8 @@
  * - Handles notification clicks by focusing or opening EventSync.
  */
 
-const SHELL_CACHE = 'eventsync-shell-v8';
-const ASSET_CACHE = 'eventsync-assets-v8';
+const SHELL_CACHE = 'eventsync-shell-v10';
+const ASSET_CACHE = 'eventsync-assets-v10';
 const PRECACHE_URLS = [
   '/',
   '/manifest.webmanifest',

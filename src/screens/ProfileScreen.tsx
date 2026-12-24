@@ -2,6 +2,12 @@ import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { supabase } from '../lib/supabase';
+import {
+  GoogleCalendarInfo,
+  getEnabledCalendarIds,
+  listUserCalendars,
+  setEnabledCalendarIds,
+} from '../lib/googleCalendar';
 
 const compressAvatar = (file: File, maxSize = 512, quality = 0.82): Promise<Blob> =>
   new Promise((resolve, reject) => {
@@ -62,6 +68,10 @@ const ProfileScreen: React.FC = () => {
   const [googleSyncConnected, setGoogleSyncConnected] = useState<boolean | null>(null);
   const [authProvider, setAuthProvider] = useState<string>('email');
   const [reconnectingGoogle, setReconnectingGoogle] = useState(false);
+  const [extraCalendars, setExtraCalendars] = useState<GoogleCalendarInfo[]>([]);
+  const [enabledCalendarIds, setEnabledCalendarIdsState] = useState<string[]>(() => getEnabledCalendarIds());
+  const [loadingCalendars, setLoadingCalendars] = useState(false);
+  const [showCalendarsDropdown, setShowCalendarsDropdown] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [cacheCount, setCacheCount] = useState<number>(0);
   const [settingsMessage, setSettingsMessage] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -77,11 +87,21 @@ const ProfileScreen: React.FC = () => {
     if (!user) return;
     setEditName(user.name);
 
-    // Check live Google Calendar/Tasks sync token status
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setGoogleSyncConnected(Boolean(session?.provider_token));
+    // Check live Google Calendar/Tasks sync token status & fetch subscribed calendars
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      const token = session?.provider_token;
+      setGoogleSyncConnected(Boolean(token));
       const provider = session?.user?.app_metadata?.provider || 'email';
       setAuthProvider(provider);
+
+      if (token) {
+        setLoadingCalendars(true);
+        const list = await listUserCalendars(token);
+        if (list) {
+          setExtraCalendars(list.filter((c) => !c.primary));
+        }
+        setLoadingCalendars(false);
+      }
     });
 
     // Check cached tickets count
@@ -304,9 +324,9 @@ const ProfileScreen: React.FC = () => {
               Cancel
             </button>
           ) : (
-            <button onClick={() => setIsEditing(true)} className="m-btn-icon" aria-label="Edit profile">
+            <span className="size-9 rounded-xl bg-neo-lime text-[#111111] border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center shrink-0" aria-hidden="true">
               <span className="material-symbols-outlined text-[18px]">settings</span>
-            </button>
+            </span>
           )}
         </div>
       </header>
@@ -509,40 +529,123 @@ const ProfileScreen: React.FC = () => {
               <h3 className="text-[11px] font-black text-m-ink-3 uppercase tracking-widest mb-2 px-0.5">
                 Google Sync
               </h3>
-              <div className="m-card rounded-2xl p-3.5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="size-9 rounded-xl bg-neo-cobalt text-white border-2 border-[#111111] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-[18px]">sync</span>
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-sm font-black uppercase text-m-ink">Calendar & Tasks</p>
-                    <p className="text-xs font-semibold text-m-ink-3 truncate">
-                      {googleSyncConnected === null
-                        ? 'Checking status...'
-                        : googleSyncConnected
-                          ? `Connected · ${authProvider === 'google' ? 'Google' : user?.email}`
-                          : 'Session expired — reconnect to sync'}
-                    </p>
+              <div className="m-card rounded-2xl divide-y-2 divide-m-line overflow-hidden">
+                <div
+                  role={googleSyncConnected ? 'button' : undefined}
+                  tabIndex={googleSyncConnected ? 0 : undefined}
+                  onClick={() => {
+                    if (googleSyncConnected) setShowCalendarsDropdown((prev) => !prev);
+                  }}
+                  onKeyDown={(e) => {
+                    if (googleSyncConnected && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      setShowCalendarsDropdown((prev) => !prev);
+                    }
+                  }}
+                  className={`p-3.5 flex items-center justify-between gap-3 ${googleSyncConnected ? 'cursor-pointer hover:bg-m-surface-2/60' : ''}`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="size-9 rounded-xl bg-neo-cobalt text-white border-2 border-[#111111] flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined text-[18px]">sync</span>
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-black uppercase text-m-ink">Calendar & Tasks</p>
+                      <p className="text-xs font-semibold text-m-ink-3 truncate">
+                        {googleSyncConnected === null
+                          ? 'Checking status...'
+                          : googleSyncConnected
+                            ? `Connected · ${extraCalendars.length} extra ${extraCalendars.length === 1 ? 'calendar' : 'calendars'}`
+                            : 'Session expired — reconnect to sync'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {googleSyncConnected ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleReconnectGoogle();
+                          }}
+                          disabled={reconnectingGoogle}
+                          className="m-btn-secondary px-3 py-1.5 rounded-xl text-[11px] font-black uppercase shrink-0"
+                        >
+                          {reconnectingGoogle ? '...' : 'Refresh'}
+                        </button>
+                        <span
+                          className={`material-symbols-outlined text-[20px] text-m-ink-3 transition-transform duration-150 ${
+                            showCalendarsDropdown ? 'rotate-180' : ''
+                          }`}
+                        >
+                          expand_more
+                        </span>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleReconnectGoogle}
+                        disabled={reconnectingGoogle}
+                        className="m-btn-primary px-3 py-1.5 rounded-xl text-[11px] font-black uppercase shrink-0"
+                      >
+                        {reconnectingGoogle ? '...' : 'Connect'}
+                      </button>
+                    )}
                   </div>
                 </div>
-                {googleSyncConnected ? (
-                  <button
-                    type="button"
-                    onClick={handleReconnectGoogle}
-                    disabled={reconnectingGoogle}
-                    className="m-btn-secondary px-3 py-1.5 rounded-xl text-[11px] font-black uppercase shrink-0"
-                  >
-                    {reconnectingGoogle ? '...' : 'Refresh'}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleReconnectGoogle}
-                    disabled={reconnectingGoogle}
-                    className="m-btn-primary px-3 py-1.5 rounded-xl text-[11px] font-black uppercase shrink-0"
-                  >
-                    {reconnectingGoogle ? '...' : 'Connect'}
-                  </button>
+
+                {/* Collapsible Subscribed Google Calendars Dropdown (e.g., F1, Holidays) */}
+                {googleSyncConnected && showCalendarsDropdown && (
+                  <div className="p-3.5 space-y-2.5 bg-m-surface-2/40">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-m-ink-3">
+                      Subscribed Calendars (e.g. F1)
+                    </p>
+                    {loadingCalendars ? (
+                      <p className="text-xs font-semibold text-m-ink-3">Loading your calendars...</p>
+                    ) : extraCalendars.length === 0 ? (
+                      <p className="text-xs font-semibold text-m-ink-3">
+                        No extra subscribed calendars found in Google Calendar.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {extraCalendars.map((cal) => {
+                          const enabled = enabledCalendarIds.includes(cal.id);
+                          return (
+                            <button
+                              key={cal.id}
+                              type="button"
+                              onClick={() => {
+                                const next = enabled
+                                  ? enabledCalendarIds.filter((id) => id !== cal.id)
+                                  : [...enabledCalendarIds, cal.id];
+                                setEnabledCalendarIdsState(next);
+                                setEnabledCalendarIds(next);
+                                showSettingsMsg(
+                                  enabled ? `Removed "${cal.summary}" from Home.` : `Syncing "${cal.summary}" to Home!`
+                                );
+                              }}
+                              className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-m-surface border-2 border-m-line text-left"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span
+                                  className="size-3 rounded-full border border-[#111111] shrink-0"
+                                  style={{ backgroundColor: cal.backgroundColor || '#2563EB' }}
+                                />
+                                <span className="text-xs font-black text-m-ink truncate">{cal.summary}</span>
+                              </div>
+                              <span
+                                className={`px-2 py-0.5 rounded-md border border-[#111111] text-[10px] font-black uppercase shrink-0 ${
+                                  enabled ? 'bg-neo-lime text-[#111111]' : 'bg-m-surface-2 text-m-ink-3'
+                                }`}
+                              >
+                                {enabled ? 'On' : 'Off'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             </div>

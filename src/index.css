@@ -272,7 +272,6 @@
     border: 2px solid var(--m-border);
     box-shadow: var(--m-shadow-sm);
     color: var(--m-ink);
-    transition: box-shadow 0.14s ease, transform 0.14s ease;
   }
   .m-input::placeholder { color: var(--m-ink-4); }
   .m-input:focus, .m-input:focus-within { background-color: var(--m-surface); box-shadow: 4px 4px 0 var(--m-shadow-color); }
@@ -282,7 +281,7 @@
     color: var(--m-primary-fg);
     border: 2px solid var(--m-border);
     box-shadow: var(--m-shadow-sm);
-    transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.14s ease;
+    transition: transform 0.1s ease, box-shadow 0.1s ease;
   }
   .m-btn-primary:hover { background-color: var(--m-primary-hover); transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--m-shadow-color); }
   .m-btn-primary:active { transform: translate(2px, 2px); box-shadow: 0 0 0 var(--m-shadow-color); }
@@ -292,7 +291,7 @@
     color: var(--m-ink);
     border: 2px solid var(--m-border);
     box-shadow: var(--m-shadow-sm);
-    transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.14s ease;
+    transition: transform 0.1s ease, box-shadow 0.1s ease;
   }
   .m-btn-secondary:hover { background-color: var(--m-surface-2); transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--m-shadow-color); }
   .m-btn-secondary:active { transform: translate(2px, 2px); box-shadow: 0 0 0 var(--m-shadow-color); }
@@ -308,7 +307,7 @@
     border: 2px solid var(--m-border);
     box-shadow: var(--m-shadow-sm);
     color: var(--m-ink);
-    transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.14s ease;
+    transition: transform 0.1s ease, box-shadow 0.1s ease;
   }
   .m-btn-icon:hover { background-color: #D4F94E; color: #111111; transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--m-shadow-color); }
   .m-btn-icon:active { transform: translate(2px, 2px); box-shadow: 0 0 0 var(--m-shadow-color); }

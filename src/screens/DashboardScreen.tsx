@@ -5,6 +5,7 @@ interface DashboardScreenProps {
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { deleteCalendarEvent } from '../lib/googleCalendar';
 import { Event, Task } from '../types';
 import { TaskItem } from '../components/TaskItem';
 
@@ -15,6 +16,8 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ onEditEvent }) => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [eventToDelete, setEventToDelete] = useState<Event | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadingForEventId, setUploadingForEventId] = useState<string | null>(null);
@@ -36,8 +39,8 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ onEditEvent }) => {
           location: e.location,
           imageUrl: e.image_url || 'https://picsum.photos/seed/event/800/600',
           category: e.category || 'General',
-          distance: '0 mi',
-          creatorId: e.creator_id
+          creatorId: e.creator_id,
+          googleCalendarEventId: e.google_calendar_event_id
         })));
       }
       const { data: taskData } = await supabase.from('tasks').select('*').eq('user_id', user?.id).order('created_at', { ascending: false });
@@ -121,18 +124,102 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ onEditEvent }) => {
 
   const hostingEvents = filteredEvents.filter(e => !isPastEvent(e));
   const hostedEvents = filteredEvents.filter(e => isPastEvent(e));
+  const liveEventCount = events.filter(e => !isPastEvent(e)).length;
+  const liveTaskCount = tasks.filter(t => !t.isCompleted).length;
+
+  const confirmDeleteEvent = async () => {
+    if (!eventToDelete) return;
+    const target = eventToDelete;
+    const previous = events;
+    setIsDeleting(true);
+    setEvents(prev => prev.filter(e => e.id !== target.id));
+    setEventToDelete(null);
+
+    try {
+      let googleCalendarEventId = target.googleCalendarEventId;
+      if (!googleCalendarEventId) {
+        const { data } = await supabase
+          .from('events')
+          .select('google_calendar_event_id')
+          .eq('id', target.id)
+          .maybeSingle();
+        googleCalendarEventId = data?.google_calendar_event_id || undefined;
+      }
+
+      const { error } = await supabase.from('events').delete().eq('id', target.id);
+      if (error) throw error;
+
+      if (googleCalendarEventId) {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.provider_token) {
+          await deleteCalendarEvent(googleCalendarEventId, session.provider_token).catch((err) => {
+            console.warn('Google Calendar delete warning:', err);
+          });
+        }
+      }
+    } catch (error: any) {
+      setEvents(previous);
+      alert('Failed to delete event: ' + error.message);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   return (
     <div className="pb-28 max-w-6xl mx-auto w-full min-h-screen text-m-ink relative">
       <input type="file" ref={fileInputRef} onChange={handlePhotoUpload} className="hidden" accept="image/*" />
 
+      {/* Delete Event Confirmation Modal */}
+      {eventToDelete && (
+        <div
+          className="m-backdrop z-[70] flex items-center justify-center p-4 animate-fade-in"
+          onClick={() => !isDeleting && setEventToDelete(null)}
+        >
+          <div
+            className="m-sheet rounded-2xl p-6 w-full max-w-sm animate-pop-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-col items-center text-center gap-3.5">
+              <div className="size-12 rounded-xl bg-neo-coral text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center">
+                <span className="material-symbols-outlined text-[24px]">delete</span>
+              </div>
+              <div>
+                <h3 className="text-base font-black uppercase text-m-ink">Delete Event?</h3>
+                <p className="text-sm text-m-ink-3 mt-1 font-medium">
+                  Remove <span className="font-black text-m-ink">{eventToDelete.title}</span> from EventSync &amp; Google Calendar?
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 w-full mt-2">
+                <button
+                  type="button"
+                  onClick={() => setEventToDelete(null)}
+                  disabled={isDeleting}
+                  className="m-btn-secondary w-full py-2.5 rounded-xl font-black uppercase text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmDeleteEvent}
+                  disabled={isDeleting}
+                  className="w-full py-2.5 rounded-xl font-black uppercase text-xs bg-neo-coral text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center gap-1.5"
+                >
+                  {isDeleting && <span className="size-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />}
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <header className="sticky top-0 z-30 m-header px-4 py-3.5">
         <div className="flex items-center justify-between gap-3 mb-3">
           <div>
             <h1 className="text-sm font-bold uppercase tracking-widest text-m-ink">Calendar</h1>
-            <p className="text-xs text-m-ink-3 tabular-nums">{events.length} events · {tasks.length} tasks</p>
+            <p className="text-xs text-m-ink-3 tabular-nums">{liveEventCount} live events · {liveTaskCount} pending tasks</p>
           </div>
-          <span className="size-9 rounded-full bg-m-surface-2 border border-m-line text-m-ink flex items-center justify-center">
+          <span className="size-9 rounded-xl bg-neo-cobalt text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center shrink-0">
             <span className="material-symbols-outlined text-[18px]">calendar_month</span>
           </span>
         </div>
@@ -189,11 +276,20 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ onEditEvent }) => {
                   </div>
 
                   <div className="flex gap-2">
-                    <button onClick={() => onEditEvent && onEditEvent(event)} className="m-btn-primary flex-1 py-2 rounded-full text-xs font-bold">
+                    <button onClick={() => onEditEvent && onEditEvent(event)} className="m-btn-primary flex-1 py-2 rounded-xl text-xs font-black uppercase">
                       Edit
                     </button>
-                    <button onClick={() => handleShare(event)} className="m-btn-secondary flex-1 py-2 rounded-full text-xs font-bold">
+                    <button onClick={() => handleShare(event)} className="m-btn-secondary flex-1 py-2 rounded-xl text-xs font-black uppercase">
                       Share
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEventToDelete(event)}
+                      aria-label={`Delete ${event.title}`}
+                      title="Delete event"
+                      className="size-9 rounded-xl bg-neo-coral text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center shrink-0 active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
+                    >
+                      <span className="material-symbols-outlined text-[17px]">delete</span>
                     </button>
                   </div>
                 </div>
@@ -205,10 +301,10 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ onEditEvent }) => {
         <section>
           <div className="m-segmented w-full mb-4">
             <button onClick={() => setActiveTab('calendar')} aria-selected={activeTab === 'calendar'} className="m-segmented-item">
-              Events ({filteredEvents.length})
+              Events ({hostingEvents.length})
             </button>
             <button onClick={() => setActiveTab('tasks')} aria-selected={activeTab === 'tasks'} className="m-segmented-item">
-              Tasks ({tasks.length})
+              Tasks ({liveTaskCount})
             </button>
           </div>
 
@@ -272,9 +368,22 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ onEditEvent }) => {
                             </p>
                           </div>
 
-                          <span className="px-2.5 py-0.5 rounded-full border-2 border-[#111111] bg-m-surface-2 text-m-ink-2 text-[10px] font-black uppercase tracking-wider shrink-0">
-                            Hosted
-                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="px-2.5 py-0.5 rounded-full border-2 border-[#111111] bg-m-surface-2 text-m-ink-2 text-[10px] font-black uppercase tracking-wider">
+                              Hosted
+                            </span>
+                            {onEditEvent && (
+                              <button
+                                type="button"
+                                onClick={() => onEditEvent(event)}
+                                aria-label={`Edit ${event.title}`}
+                                title="Edit event"
+                                className="size-8 rounded-xl bg-neo-cobalt text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center shrink-0 active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
+                              >
+                                <span className="material-symbols-outlined text-[16px]">edit</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>

@@ -2,52 +2,113 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 
 import { Event, Screen, Task } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { supabase } from '../lib/supabase';
 import { deleteCalendarEvent, listCalendarEvents } from '../lib/googleCalendar';
 import { deleteGoogleTask, listGoogleTasks, updateGoogleTask } from '../lib/googleTasks';
 import { ReminderButton } from '../components/ReminderButton';
 import { TaskItem } from '../components/TaskItem';
 import { NotificationCenter } from '../components/NotificationCenter';
-import { TicketsListModal } from './TicketsListModal';
+import { TicketsListModal, prefetchTickets } from './TicketsListModal';
+import { InvitesModal } from './InvitesModal';
 
 interface HomeScreenProps {
   onNavigate: (screen: Screen) => void;
   initialSelectedDate?: string | null;
 }
 
+const getPassCode = (id: string) => {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) % 9000;
+  return `#ES-${1000 + Math.abs(hash)}`;
+};
+
+const getDateParts = (dateStr: string) => {
+  const parts = dateStr.split('-').map(Number);
+  const d = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return { dow: 'EVT', day: '--', month: '---' };
+  return {
+    dow: d.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase(),
+    day: String(d.getDate()).padStart(2, '0'),
+    month: d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase(),
+  };
+};
+
 const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate }) => {
   const { user } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const [allEvents, setAllEvents] = useState<Event[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllFeatured, setShowAllFeatured] = useState(false);
   const [featuredEvents, setFeaturedEvents] = useState<Event[]>([]);
   const [recommendedEvents, setRecommendedEvents] = useState<Event[]>([]);
 
-  // Tasks
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [upcomingToday, setUpcomingToday] = useState<Event[]>([]);
-
-  // Delete Modal State
   const [eventToDelete, setEventToDelete] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showTicketsModal, setShowTicketsModal] = useState(false);
+  const [showInvitesModal, setShowInvitesModal] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const isSyncingRef = useRef(false);
 
-  // Calendar Logic
+  const showNotice = (msg: string) => {
+    setSyncNotice(msg);
+    window.setTimeout(() => {
+      setSyncNotice(prev => (prev === msg ? null : prev));
+    }, 4500);
+  };
+
   const today = new Date();
   const [currentMonth, setCurrentMonth] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
-
-  // Initialize with today's date formatted correctly
   const initDate = new Date();
   const initDateStr = `${initDate.getFullYear()}-${String(initDate.getMonth() + 1).padStart(2, '0')}-${String(initDate.getDate()).padStart(2, '0')}`;
   const [selectedDate, setSelectedDate] = useState<string | null>(initDateStr);
+  const [activeFilter, setActiveFilter] = useState<'all' | 'date' | 'this_week' | 'pending' | 'done'>('all');
 
-  // NEW: Hero carousel state
-  const [heroIndex, setHeroIndex] = useState(0);
+  const toLocalDateKey = (dateStr?: string) => {
+    if (!dateStr) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+    const d = new Date(dateStr);
+    if (Number.isNaN(d.getTime())) return dateStr.slice(0, 10);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  const thisWeekEvents = useMemo(() => {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const weekFromNow = new Date(startOfToday);
+    weekFromNow.setDate(weekFromNow.getDate() + 7);
+    weekFromNow.setHours(23, 59, 59, 999);
+    return allEvents.filter(e => {
+      const [y, m, d] = (e.date || '').split('-').map(Number);
+      if (!y || !m || !d) return false;
+      const ed = new Date(y, m - 1, d);
+      return ed >= startOfToday && ed <= weekFromNow;
+    });
+  }, [allEvents]);
+
+  const selectedDateEvents = useMemo(
+    () => (selectedDate ? allEvents.filter(e => toLocalDateKey(e.date) === selectedDate) : []),
+    [allEvents, selectedDate]
+  );
+
+  const selectedDateTasks = useMemo(
+    () => (selectedDate ? tasks.filter(t => toLocalDateKey(t.dueDate) === selectedDate) : []),
+    [tasks, selectedDate]
+  );
+
+  const formatSelectedDateLabel = (dateStr: string | null) => {
+    if (!dateStr) return '';
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    if (Number.isNaN(dt.getTime())) return dateStr;
+    return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  };
+
   const dateScrollerRef = useRef<HTMLDivElement>(null);
 
-  // NEW: Date scroller dates (14 days centered around today)
   const dateScrollerDates = useMemo(() => {
     const dates: Date[] = [];
     for (let i = -3; i < 11; i++) {
@@ -58,7 +119,6 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
     return dates;
   }, []);
 
-  // NEW: Stats computed
   const stats = useMemo(() => {
     const weekFromNow = new Date();
     weekFromNow.setDate(weekFromNow.getDate() + 7);
@@ -74,16 +134,6 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
     };
   }, [allEvents, tasks]);
 
-  // NEW: Hero carousel auto-advance
-  useEffect(() => {
-    if (upcomingToday.length <= 1) return;
-    const interval = setInterval(() => {
-      setHeroIndex(prev => (prev + 1) % upcomingToday.length);
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [upcomingToday.length]);
-
-  // Sync with prop
   useEffect(() => {
     if (initialSelectedDate) {
       setSelectedDate(initialSelectedDate);
@@ -97,57 +147,82 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
     if (user) {
       fetchEvents();
       fetchTasks();
+      prefetchTickets(user.id);
     }
   }, [user, initialSelectedDate]);
 
-  // Realtime Subscription
   useEffect(() => {
     if (!user) return;
-
     const channel = supabase
       .channel('public:data')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'events' }, () => {
-        fetchEvents();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, () => {
-        fetchTasks();
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'events' }, () => fetchEvents(false))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, () => fetchTasks(false))
       .subscribe();
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncAllWithGoogle();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
       supabase.removeChannel(channel);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
   }, [user]);
 
-  const fetchTasks = async () => {
+  const mapTaskRow = (t: any): Task => ({
+    id: t.id,
+    userId: t.user_id,
+    title: t.title,
+    description: t.description,
+    dueDate: t.due_date,
+    isCompleted: t.is_completed,
+    createdAt: t.created_at,
+    googleTaskId: t.google_task_id,
+    googleCalendarEventId: t.google_calendar_event_id,
+  });
+
+  const mapEventRow = (e: any): Event => ({
+    id: e.id,
+    title: e.title,
+    date: e.date,
+    time: e.time,
+    location: e.location,
+    imageUrl: e.image_url || 'https://picsum.photos/seed/event/800/600',
+    category: e.category || 'General',
+    creatorId: e.creator_id,
+    googleCalendarEventId: e.google_calendar_event_id,
+  });
+
+  const fetchTasks = async (shouldSync = true) => {
+    if (!user?.id) return [];
     try {
       const { data, error } = await supabase
         .from('tasks')
         .select('*')
-        .eq('user_id', user?.id)
+        .eq('user_id', user.id)
         .order('due_date', { ascending: true });
 
-      if (data) {
-        setTasks(data.map((t: any) => ({
-          id: t.id,
-          userId: t.user_id,
-          title: t.title,
-          description: t.description,
-          dueDate: t.due_date,
-          isCompleted: t.is_completed,
-          createdAt: t.created_at,
-          googleTaskId: t.google_task_id,
-          googleCalendarEventId: t.google_calendar_event_id
-        })));
+      if (error) throw error;
+      const mappedTasks = (data || []).map(mapTaskRow);
+      setTasks(mappedTasks);
+      if (shouldSync) {
+        syncGoogleTasks(mappedTasks);
+        syncGoogleEvents(undefined, mappedTasks);
       }
+      return mappedTasks;
     } catch (error) {
       console.error('Error fetching tasks:', error);
+      return [];
     }
   };
 
   const handleTaskUpdate = async (updated: Task) => {
     setTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
-
     if (updated.googleTaskId) {
       try {
         const { data: { session } } = await supabase.auth.getSession();
@@ -163,10 +238,8 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
     }
   };
 
-  // Filter effect
   useEffect(() => {
     let filtered = allEvents;
-
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       filtered = allEvents.filter(e =>
@@ -175,85 +248,129 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
         e.category?.toLowerCase().includes(q)
       );
     }
-
     if (showAllFeatured) {
       setFeaturedEvents(filtered);
       setRecommendedEvents([]);
     } else {
-      setFeaturedEvents(filtered.slice(0, 5));
-      setRecommendedEvents(filtered.slice(5));
+      setFeaturedEvents(filtered.slice(0, 3));
+      setRecommendedEvents(filtered.slice(3));
     }
   }, [allEvents, searchQuery, showAllFeatured]);
 
-  const getDaysInMonth = (date: Date) => {
-    const year = date.getFullYear();
-    const month = date.getMonth();
-    const days = new Date(year, month + 1, 0).getDate();
-    const firstDay = new Date(year, month, 1).getDay();
-    return { days, firstDay };
-  };
+  const getDaysInMonth = (date: Date) => ({
+    days: new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate(),
+    firstDay: new Date(date.getFullYear(), date.getMonth(), 1).getDay(),
+  });
 
-  const viewNextMonth = () => {
-    setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1));
-  };
+  const viewNextMonth = () => setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1));
+  const viewPrevMonth = () => setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1, 1));
 
-  const viewPrevMonth = () => {
-    setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1, 1));
-  };
-
-  const fetchEvents = async () => {
+  const fetchEvents = async (shouldSync = true) => {
+    if (!user?.id) return [];
     const { data, error } = await supabase
       .from('events')
       .select('*')
-      .eq('creator_id', user?.id)
+      .eq('creator_id', user.id)
       .order('created_at', { ascending: false });
-    if (data) {
-      const mappedEvents: Event[] = data.map((e: any) => ({
-        id: e.id,
-        title: e.title,
-        date: e.date,
-        time: e.time,
-        location: e.location,
-        imageUrl: e.image_url || 'https://picsum.photos/seed/event/800/600',
-        category: e.category || 'General',
-        distance: '2.5 mi',
-        creatorId: e.creator_id,
-        googleCalendarEventId: e.google_calendar_event_id
-      }));
-      setAllEvents(mappedEvents);
-
-      const todayStr = new Date().toISOString().split('T')[0];
-      setUpcomingToday(mappedEvents.filter(e => e.date === todayStr));
+    if (error) {
+      console.error('Error fetching events:', error);
+      return [];
     }
-
-    syncGoogleTasks();
-    syncGoogleEvents();
+    const mappedEvents = (data || []).map(mapEventRow);
+    setAllEvents(mappedEvents);
+    if (shouldSync) {
+      syncGoogleEvents(mappedEvents);
+    }
+    return mappedEvents;
   };
 
-  const syncGoogleEvents = async () => {
+  const syncAllWithGoogle = async () => {
+    if (!user?.id || isSyncingRef.current) return;
+    isSyncingRef.current = true;
+    try {
+      const [eventsRes, tasksRes] = await Promise.all([
+        supabase.from('events').select('*').eq('creator_id', user.id).order('created_at', { ascending: false }),
+        supabase.from('tasks').select('*').eq('user_id', user.id).order('due_date', { ascending: true }),
+      ]);
+      const freshEvents = (eventsRes.data || []).map(mapEventRow);
+      const freshTasks = (tasksRes.data || []).map(mapTaskRow);
+      if (!eventsRes.error) setAllEvents(freshEvents);
+      if (!tasksRes.error) setTasks(freshTasks);
+      await Promise.all([
+        syncGoogleEvents(freshEvents, freshTasks),
+        syncGoogleTasks(freshTasks),
+      ]);
+    } catch (err) {
+      console.error('Full Google sync error', err);
+    } finally {
+      isSyncingRef.current = false;
+    }
+  };
+
+  const syncGoogleEvents = async (eventsToCheck?: Event[], tasksToCheck?: Task[]) => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const providerToken = session?.provider_token;
       if (!providerToken) return;
 
       const start = new Date();
-      start.setMonth(start.getMonth() - 1);
+      start.setMonth(start.getMonth() - 2);
       const end = new Date();
-      end.setMonth(end.getMonth() + 6);
+      end.setMonth(end.getMonth() + 12);
 
       const googleEvents = await listCalendarEvents(providerToken, start.toISOString(), end.toISOString());
+      // Abort safely if the API returned null (expired token / network error)
+      if (!googleEvents) return;
 
-      const localEventsToCheck = allEvents.filter(e => {
-        if (!e.googleCalendarEventId) return false;
-        const eDate = new Date(e.date);
-        return eDate >= start && eDate <= end;
-      });
+      const activeGoogleEventIds = new Set<string>(
+        googleEvents
+          .filter((ge: any) => ge?.id && ge.status !== 'cancelled')
+          .map((ge: any) => ge.id)
+      );
 
-      for (const localEvent of localEventsToCheck) {
-        const existsInGoogle = googleEvents.find((ge: any) => ge.id === localEvent.googleCalendarEventId);
-        if (!existsInGoogle) {
-          await supabase.from('events').delete().eq('id', localEvent.id);
-          setAllEvents(prev => prev.filter(e => e.id !== localEvent.id));
+      // 1) Sync Events deleted/cancelled in Google Calendar
+      if (eventsToCheck && eventsToCheck.length > 0) {
+        const localEventsToCheck = eventsToCheck.filter(e => {
+          if (!e.googleCalendarEventId) return false;
+          const eDate = new Date(e.date);
+          return !Number.isNaN(eDate.getTime()) && eDate >= start && eDate <= end;
+        });
+
+        const deletedEventIds: string[] = [];
+        for (const localEvent of localEventsToCheck) {
+          if (!activeGoogleEventIds.has(localEvent.googleCalendarEventId!)) {
+            const { error } = await supabase.from('events').delete().eq('id', localEvent.id);
+            if (!error) deletedEventIds.push(localEvent.id);
+          }
+        }
+        if (deletedEventIds.length > 0) {
+          setAllEvents(prev => prev.filter(e => !deletedEventIds.includes(e.id)));
+        }
+      }
+
+      // 2) Sync Tasks whose linked Google Calendar event was deleted/cancelled in Google Calendar
+      if (tasksToCheck && tasksToCheck.length > 0) {
+        const localTasksToCheck = tasksToCheck.filter(t => {
+          if (!t.googleCalendarEventId || !t.dueDate) return false;
+          const tDate = new Date(t.dueDate);
+          return !Number.isNaN(tDate.getTime()) && tDate >= start && tDate <= end;
+        });
+
+        const deletedTaskIds: string[] = [];
+        for (const localTask of localTasksToCheck) {
+          if (!activeGoogleEventIds.has(localTask.googleCalendarEventId!)) {
+            const { error } = await supabase.from('tasks').delete().eq('id', localTask.id);
+            if (!error) {
+              deletedTaskIds.push(localTask.id);
+              // Also remove companion Google Task if it still exists
+              if (localTask.googleTaskId) {
+                await deleteGoogleTask(localTask.googleTaskId, providerToken).catch(() => {});
+              }
+            }
+          }
+        }
+        if (deletedTaskIds.length > 0) {
+          setTasks(prev => prev.filter(t => !deletedTaskIds.includes(t.id)));
         }
       }
     } catch (err) {
@@ -261,36 +378,65 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
     }
   };
 
-  const syncGoogleTasks = async () => {
+  const syncGoogleTasks = async (tasksToCheck?: Task[]) => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const providerToken = session?.provider_token;
       if (!providerToken) return;
 
       const googleTasks = await listGoogleTasks(providerToken);
+      // Abort safely if the API returned null (expired token / network error)
+      if (!googleTasks) return;
 
-      const { data: localTasks } = await supabase
-        .from('tasks')
-        .select('*')
-        .eq('user_id', user?.id)
-        .eq('is_completed', false);
+      let localTasks = tasksToCheck;
+      if (!localTasks) {
+        const { data } = await supabase.from('tasks').select('*').eq('user_id', user?.id);
+        localTasks = (data || []).map(mapTaskRow);
+      }
 
-      if (localTasks && googleTasks) {
-        const isListTruncated = googleTasks.length === 100;
-        for (const localTask of localTasks) {
-          if (localTask.google_task_id) {
-            const googleTask = googleTasks.find((gt: any) => gt.id === localTask.google_task_id);
-            if (!googleTask) {
-              if (!isListTruncated) {
-                await supabase.from('tasks').delete().eq('id', localTask.id);
-              }
-            } else {
-              if (googleTask.status === 'completed') {
-                await supabase.from('tasks').update({ is_completed: true }).eq('id', localTask.id);
+      const isListTruncated = googleTasks.length >= 100;
+      const googleTaskMap = new Map<string, any>(
+        googleTasks.filter((gt: any) => gt?.id).map((gt: any) => [gt.id, gt])
+      );
+
+      const deletedTaskIds: string[] = [];
+      const completionUpdates = new Map<string, boolean>();
+
+      for (const localTask of localTasks) {
+        if (!localTask.googleTaskId) continue;
+        const googleTask = googleTaskMap.get(localTask.googleTaskId);
+
+        if (!googleTask || googleTask.deleted === true) {
+          if (!isListTruncated || googleTask?.deleted === true) {
+            const { error } = await supabase.from('tasks').delete().eq('id', localTask.id);
+            if (!error) {
+              deletedTaskIds.push(localTask.id);
+              // Also remove companion Google Calendar event if linked
+              if (localTask.googleCalendarEventId) {
+                await deleteCalendarEvent(localTask.googleCalendarEventId, providerToken).catch(() => {});
               }
             }
           }
+        } else {
+          const remoteCompleted = googleTask.status === 'completed';
+          if (remoteCompleted !== localTask.isCompleted) {
+            const { error } = await supabase
+              .from('tasks')
+              .update({ is_completed: remoteCompleted })
+              .eq('id', localTask.id);
+            if (!error) {
+              completionUpdates.set(localTask.id, remoteCompleted);
+            }
+          }
         }
+      }
+
+      if (deletedTaskIds.length > 0 || completionUpdates.size > 0) {
+        setTasks(prev =>
+          prev
+            .filter(t => !deletedTaskIds.includes(t.id))
+            .map(t => (completionUpdates.has(t.id) ? { ...t, isCompleted: completionUpdates.get(t.id)! } : t))
+        );
       }
     } catch (err) {
       console.error('Task Sync Error', err);
@@ -302,47 +448,62 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
     const month = String(currentMonth.getMonth() + 1).padStart(2, '0');
     const dayStr = String(day).padStart(2, '0');
     const dateStr = `${year}-${month}-${dayStr}`;
-
-    const hasEvent = allEvents.some(e => e.date === dateStr);
-    const hasTask = tasks.some(t => {
-      if (!t.dueDate) return false;
-      return t.dueDate.startsWith(dateStr);
-    });
-
-    return { hasEvent, hasTask };
+    return {
+      hasEvent: allEvents.some(e => e.date === dateStr),
+      hasTask: tasks.some(t => t.dueDate && t.dueDate.startsWith(dateStr)),
+    };
   };
 
   const confirmDelete = async () => {
     if (!eventToDelete) return;
+    const idToDelete = eventToDelete;
+    const localEvent = allEvents.find(e => e.id === idToDelete);
+    const previousEvents = allEvents;
+
     setIsDeleting(true);
+    setAllEvents(prev => prev.filter(e => e.id !== idToDelete));
+    setEventToDelete(null);
 
     try {
-      const { data: eventData } = await supabase
-        .from('events')
-        .select('google_calendar_event_id')
-        .eq('id', eventToDelete)
-        .single();
-
-      if (eventData?.google_calendar_event_id) {
-        try {
-          const { data: { session } } = await supabase.auth.getSession();
-          const providerToken = session?.provider_token;
-          if (providerToken) {
-            await deleteCalendarEvent(eventData.google_calendar_event_id, providerToken);
-          } else {
-            alert('Note: Could not delete from Google Calendar (Session expired). Please re-login.');
-          }
-        } catch (googleError: any) {
-          alert(`Failed to delete from Google Calendar: ${googleError.message}`);
-        }
+      let googleCalendarEventId = localEvent?.googleCalendarEventId;
+      if (!googleCalendarEventId) {
+        const { data: eventData } = await supabase
+          .from('events')
+          .select('google_calendar_event_id')
+          .eq('id', idToDelete)
+          .maybeSingle();
+        googleCalendarEventId = eventData?.google_calendar_event_id || undefined;
       }
 
-      const { error } = await supabase.from('events').delete().eq('id', eventToDelete);
+      const { data: deletedRows, error } = await supabase
+        .from('events')
+        .delete()
+        .eq('id', idToDelete)
+        .select('id');
+
       if (error) throw error;
-      setAllEvents(prev => prev.filter(e => e.id !== eventToDelete));
-      setEventToDelete(null);
+      if (!deletedRows || deletedRows.length === 0) {
+        throw new Error('Event could not be deleted (permission denied or already removed).');
+      }
+
+      if (googleCalendarEventId) {
+        const { data: { session } } = await supabase.auth.getSession();
+        const providerToken = session?.provider_token;
+        if (providerToken) {
+          try {
+            await deleteCalendarEvent(googleCalendarEventId, providerToken);
+          } catch (googleError: any) {
+            console.error('Failed to delete from Google Calendar:', googleError);
+            showNotice(`Event deleted here, but Google Calendar sync failed: ${googleError.message}`);
+          }
+        } else {
+          showNotice('Event deleted here. Re-login with Google to sync deletion to Calendar.');
+        }
+      }
     } catch (error: any) {
-      alert('Failed to delete: ' + error.message);
+      console.error('Failed to delete event:', error);
+      setAllEvents(previousEvents);
+      showNotice(`Failed to delete event: ${error.message}`);
     } finally {
       setIsDeleting(false);
     }
@@ -350,37 +511,61 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
 
   const confirmTaskDelete = async (taskId: string) => {
     if (!taskId) return;
-    if (!window.confirm("Delete this task?")) return;
+    if (!window.confirm('Delete this task?')) return;
+
+    const localTask = tasks.find(t => t.id === taskId);
+    const previousTasks = tasks;
+
+    // Optimistic removal so UI feels instant
+    setTasks(prev => prev.filter(t => t.id !== taskId));
 
     try {
-      const { data: taskData } = await supabase.from('tasks').select('google_task_id, google_calendar_event_id').eq('id', taskId).single();
-      const { data: { session } } = await supabase.auth.getSession();
-      const providerToken = session?.provider_token;
+      let googleTaskId = localTask?.googleTaskId;
+      let googleCalendarEventId = localTask?.googleCalendarEventId;
 
-      if (providerToken) {
-        if (taskData?.google_task_id) {
-          try {
-            await deleteGoogleTask(taskData.google_task_id, providerToken);
-          } catch (err: any) {
-            alert(`Failed to sync task deletion: ${err.message}`);
-          }
-        }
-        if (taskData?.google_calendar_event_id) {
-          try {
-            await deleteCalendarEvent(taskData.google_calendar_event_id, providerToken);
-          } catch (err: any) {
-            alert(`Failed to delete Calendar Event for Task: ${err.message}`);
-          }
-        }
-      } else {
-        alert('Note: Could not sync deletion to Google (Session expired). Please re-login.');
+      if (!googleTaskId && !googleCalendarEventId) {
+        const { data: taskData } = await supabase
+          .from('tasks')
+          .select('google_task_id, google_calendar_event_id')
+          .eq('id', taskId)
+          .maybeSingle();
+        googleTaskId = taskData?.google_task_id || undefined;
+        googleCalendarEventId = taskData?.google_calendar_event_id || undefined;
       }
 
-      const { error } = await supabase.from('tasks').delete().eq('id', taskId);
+      const { data: deletedRows, error } = await supabase
+        .from('tasks')
+        .delete()
+        .eq('id', taskId)
+        .select('id');
+
       if (error) throw error;
-      setTasks(prev => prev.filter(t => t.id !== taskId));
+      if (!deletedRows || deletedRows.length === 0) {
+        throw new Error('Task could not be deleted (permission denied or already removed).');
+      }
+
+      // Sync deletion to both Google Tasks & Google Calendar in parallel
+      if (googleTaskId || googleCalendarEventId) {
+        const { data: { session } } = await supabase.auth.getSession();
+        const providerToken = session?.provider_token;
+        if (providerToken) {
+          const ops: Promise<any>[] = [];
+          if (googleTaskId) ops.push(deleteGoogleTask(googleTaskId, providerToken));
+          if (googleCalendarEventId) ops.push(deleteCalendarEvent(googleCalendarEventId, providerToken));
+          const results = await Promise.allSettled(ops);
+          const failures = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+          if (failures.length > 0) {
+            console.error('Google sync deletion errors:', failures);
+            showNotice('Task deleted here, but one Google sync call failed. Try re-logging in.');
+          }
+        } else {
+          showNotice('Task deleted here. Re-login with Google to sync deletion to Calendar.');
+        }
+      }
     } catch (error: any) {
-      alert("Failed to delete task: " + error.message);
+      console.error('Failed to delete task:', error);
+      setTasks(previousTasks);
+      showNotice(`Failed to delete task: ${error.message}`);
     }
   };
 
@@ -388,51 +573,105 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
     if (!timeStr) return '';
     const [hours, minutes] = timeStr.split(':');
     const h = parseInt(hours, 10);
-    const m = minutes || '00';
-    const ampm = h >= 12 ? 'PM' : 'AM';
-    const h12 = h % 12 || 12;
-    return `${h12}:${m} ${ampm}`;
+    return `${h % 12 || 12}:${minutes || '00'} ${h >= 12 ? 'PM' : 'AM'}`;
   };
 
-  // Helper: check if a date scroller date has events/tasks
   const dateHasActivity = (d: Date) => {
     const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const hasEvent = allEvents.some(e => e.date === dateStr);
-    const hasTask = tasks.some(t => t.dueDate?.startsWith(dateStr));
-    return { hasEvent, hasTask };
+    return {
+      hasEvent: allEvents.some(e => toLocalDateKey(e.date) === dateStr),
+      hasTask: tasks.some(t => toLocalDateKey(t.dueDate) === dateStr),
+    };
   };
 
-  // Progress ring helper
-  const taskProgress = stats.totalTasks > 0 ? (stats.completedTasks / stats.totalTasks) * 100 : 0;
+  const taskProgress = stats.totalTasks > 0 ? Math.round((stats.completedTasks / stats.totalTasks) * 100) : 0;
+
+  const renderCompactTicketStub = (event: Event, idx: number) => {
+    const dp = getDateParts(event.date);
+    const stubBg = idx % 3 === 0 ? 'bg-neo-cobalt' : idx % 3 === 1 ? 'bg-neo-lime' : 'bg-neo-coral';
+    const pillBg = idx % 2 === 0 ? 'bg-neo-lime' : 'bg-neo-coral';
+
+    return (
+      <div
+        key={event.id}
+        className="m-card m-card-interactive rounded-2xl flex items-stretch overflow-hidden"
+      >
+        {/* Left Colored Date Stub */}
+        <div className="p-3 pr-0 flex items-center shrink-0">
+          <div className={`${stubBg} border-2 border-[#111111] shadow-[2px_2px_0_#111111] rounded-xl w-14 py-2 flex flex-col items-center justify-center`}>
+            <span className="text-[10px] font-black leading-none tracking-wider opacity-90">{dp.dow}</span>
+            <span className="text-xl font-black leading-tight tabular-nums">{dp.day}</span>
+            <span className="text-[10px] font-black leading-none tracking-wider opacity-90">{dp.month}</span>
+          </div>
+        </div>
+
+        {/* Center Info */}
+        <div className="flex-1 min-w-0 p-3 flex flex-col justify-center gap-1">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="text-sm font-black uppercase tracking-tight text-m-ink truncate">{event.title}</h3>
+            {user?.id === event.creatorId && (
+              <button
+                onClick={(e) => { e.stopPropagation(); setEventToDelete(event.id); }}
+                className="text-m-ink-3 hover:text-[#FF5C39] shrink-0"
+                title="Delete"
+              >
+                <span className="material-symbols-outlined text-[16px]">delete</span>
+              </button>
+            )}
+          </div>
+          <p className="text-xs font-semibold text-m-ink-3 truncate tabular-nums">
+            {formatTime(event.time)} · {event.location}
+          </p>
+          <div className="flex items-center gap-2 mt-0.5">
+            <span className={`${pillBg} border-2 border-[#111111] rounded-md px-2 py-0.5 text-[10px] font-black uppercase tracking-wider`}>
+              {event.category || 'EVENT READY'}
+            </span>
+          </div>
+        </div>
+
+        {/* Right Vertical Perforation + Barcode */}
+        <div className="ticket-perf-v w-12 shrink-0 flex items-center justify-center px-2 py-3 bg-m-surface">
+          <div className="barcode-v w-6 h-full rounded-[1px] opacity-85" />
+        </div>
+      </div>
+    );
+  };
 
   return (
-    <div className="pb-24 relative max-w-7xl mx-auto w-full min-h-screen bg-[#0a0a0a] shadow-sm">
-      {/* Delete Confirmation Modal */}
+    <div className="pb-28 relative max-w-4xl mx-auto w-full min-h-screen text-m-ink">
+      {/* Non-blocking sync / delete notice toast */}
+      {syncNotice && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] max-w-sm w-[calc(100%-2rem)] m-card rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 bg-neo-coral text-white border-2 border-[#111111] shadow-[3px_3px_0_#111111] animate-pop-in">
+          <span className="material-symbols-outlined text-[18px] shrink-0">sync_problem</span>
+          <p className="text-xs font-bold leading-snug flex-1">{syncNotice}</p>
+          <button
+            onClick={() => setSyncNotice(null)}
+            className="text-white/85 hover:text-white shrink-0"
+            aria-label="Dismiss notice"
+          >
+            <span className="material-symbols-outlined text-[16px]">close</span>
+          </button>
+        </div>
+      )}
+
+      {/* Delete Modal */}
       {eventToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-[#1a1a1a] rounded-3xl p-6 w-full max-w-sm shadow-2xl scale-100 animate-in zoom-in-95 duration-200 border border-white/10">
-            <div className="flex flex-col items-center text-center gap-4">
-              <div className="size-12 rounded-full bg-red-500/10 text-red-400 flex items-center justify-center">
-                <span className="material-symbols-outlined text-[24px]">delete</span>
+        <div className="m-backdrop z-50 flex items-center justify-center p-4 animate-fade-in">
+          <div className="m-sheet rounded-2xl p-6 w-full max-w-sm animate-pop-in">
+            <div className="flex flex-col items-center text-center gap-3.5">
+              <div className="size-11 rounded-xl bg-neo-coral border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center">
+                <span className="material-symbols-outlined text-[22px]">delete</span>
               </div>
               <div>
-                <h3 className="text-lg font-bold text-white">Delete Event?</h3>
-                <p className="text-sm text-gray-400 font-medium">This action cannot be undone.</p>
+                <h3 className="text-base font-black uppercase text-m-ink">Delete Event?</h3>
+                <p className="text-sm text-m-ink-3 mt-1 font-medium">This action cannot be undone.</p>
               </div>
-              <div className="grid grid-cols-2 gap-3 w-full mt-2">
-                <button
-                  onClick={() => setEventToDelete(null)}
-                  disabled={isDeleting}
-                  className="w-full py-3 rounded-xl font-bold text-white bg-white/10 hover:bg-white/15 transition-colors border border-white/5"
-                >
+              <div className="grid grid-cols-2 gap-2.5 w-full mt-2">
+                <button onClick={() => setEventToDelete(null)} disabled={isDeleting} className="m-btn-secondary w-full py-2.5 rounded-xl font-black uppercase text-xs">
                   Cancel
                 </button>
-                <button
-                  onClick={confirmDelete}
-                  disabled={isDeleting}
-                  className="w-full py-3 rounded-xl font-bold text-white bg-red-500 hover:bg-red-600 transition-colors flex items-center justify-center gap-2"
-                >
-                  {isDeleting && <span className="size-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>}
+                <button onClick={confirmDelete} disabled={isDeleting} className="w-full py-2.5 rounded-xl font-black uppercase text-xs bg-neo-coral border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center gap-2">
+                  {isDeleting && <span className="size-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />}
                   Delete
                 </button>
               </div>
@@ -443,529 +682,580 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
 
       {/* Calendar Modal */}
       {isCalendarOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-[#1a1a1a] rounded-3xl p-6 w-full max-w-sm shadow-2xl scale-100 animate-in zoom-in-95 duration-200 flex flex-col max-h-[80vh] border border-white/10">
-            <div className="flex items-center justify-between mb-6 shrink-0">
-              <h3 className="text-lg font-bold text-white">
+        <div className="m-backdrop z-50 flex items-center justify-center p-4 animate-fade-in">
+          <div className="m-sheet rounded-2xl p-5 w-full max-w-sm animate-pop-in flex flex-col max-h-[82vh]">
+            <div className="flex items-center justify-between mb-4 shrink-0">
+              <h3 className="text-base font-black uppercase text-m-ink tracking-tight">
                 {currentMonth.toLocaleString('default', { month: 'long', year: 'numeric' })}
               </h3>
-              <div className="flex gap-2">
-                <button onClick={viewPrevMonth} className="p-1 hover:bg-white/10 rounded-full transition-colors text-gray-300">
-                  <span className="material-symbols-outlined">chevron_left</span>
+              <div className="flex gap-1.5">
+                <button onClick={viewPrevMonth} className="m-btn-icon size-8">
+                  <span className="material-symbols-outlined text-[18px]">chevron_left</span>
                 </button>
-                <button onClick={viewNextMonth} className="p-1 hover:bg-white/10 rounded-full transition-colors text-gray-300">
-                  <span className="material-symbols-outlined">chevron_right</span>
+                <button onClick={viewNextMonth} className="m-btn-icon size-8">
+                  <span className="material-symbols-outlined text-[18px]">chevron_right</span>
                 </button>
-                <button onClick={() => setIsCalendarOpen(false)} className="p-1 hover:bg-white/10 rounded-full transition-colors text-red-400">
-                  <span className="material-symbols-outlined">close</span>
+                <button onClick={() => setIsCalendarOpen(false)} className="m-btn-icon size-8 bg-neo-coral text-white">
+                  <span className="material-symbols-outlined text-[17px]">close</span>
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-7 gap-1 text-center mb-2">
-              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(d => (
-                <div key={d} className="text-xs font-bold text-gray-500 py-1">{d}</div>
+            <div className="grid grid-cols-7 gap-1 text-center mb-1.5">
+              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, idx) => (
+                <div key={idx} className="text-[11px] font-black text-m-ink-3 py-1">{d}</div>
               ))}
             </div>
 
             <div className="grid grid-cols-7 gap-1 place-items-center shrink-0">
-              {Array.from({ length: getDaysInMonth(currentMonth).firstDay }).map((_, i) => (
-                <div key={`empty-${i}`} className="size-10"></div>
-              ))}
+              {Array.from({ length: getDaysInMonth(currentMonth).firstDay }).map((_, i) => <div key={`empty-${i}`} className="size-9" />)}
               {Array.from({ length: getDaysInMonth(currentMonth).days }).map((_, i) => {
                 const day = i + 1;
                 const year = currentMonth.getFullYear();
                 const month = String(currentMonth.getMonth() + 1).padStart(2, '0');
                 const dayStr = String(day).padStart(2, '0');
                 const dateStr = `${year}-${month}-${dayStr}`;
-
                 const isToday = day === today.getDate() && currentMonth.getMonth() === today.getMonth() && currentMonth.getFullYear() === today.getFullYear();
                 const isSelected = selectedDate === dateStr;
                 const { hasEvent, hasTask } = hasEventOnDate(day);
-                const hasActivity = hasEvent || hasTask;
 
                 return (
                   <button
                     key={day}
                     onClick={() => setSelectedDate(dateStr)}
-                    className={`size-10 flex flex-col items-center justify-center rounded-full text-sm font-semibold relative transition-all 
-                      ${isSelected
-                        ? 'bg-gradient-to-br from-teal-400 to-cyan-500 text-white scale-110 shadow-lg shadow-teal-400/30 z-10'
-                        : isToday
-                          ? 'bg-white/10 text-white'
-                          : (hasActivity ? 'bg-white/5 text-white font-bold' : 'hover:bg-white/5 text-gray-400')
-                      }
-                    `}
+                    className={`size-9 flex flex-col items-center justify-center rounded-lg text-xs font-black relative transition-colors ${isSelected
+                      ? 'bg-neo-cobalt text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111]'
+                      : isToday
+                        ? 'bg-neo-lime text-[#111111] border-2 border-[#111111]'
+                        : 'text-m-ink-2 hover:bg-m-surface-2'
+                      }`}
                   >
                     <span>{day}</span>
-                    <div className="flex gap-0.5 absolute bottom-1.5">
-                      {hasEvent && <div className="size-1 bg-teal-400 rounded-full"></div>}
-                      {hasTask && <div className="size-1 bg-emerald-400 rounded-full"></div>}
+                    <div className="flex gap-0.5 absolute bottom-1">
+                      {hasEvent && <div className="size-1 rounded-full bg-current" />}
+                      {hasTask && <div className="size-1 rounded-full bg-[#FF5C39]" />}
                     </div>
                   </button>
                 );
               })}
             </div>
 
-            {/* Selected Date Events */}
-            <div className="mt-6 pt-6 border-t border-white/10 overflow-y-auto min-h-[100px]">
-              <h4 className="text-sm font-bold text-gray-500 mb-3 uppercase tracking-wider">
+            <div className="mt-4 pt-4 hairline-t overflow-y-auto min-h-[110px]">
+              <h4 className="text-[11px] font-black text-m-ink-3 mb-2.5 uppercase tracking-widest">
                 {selectedDate ? new Date(selectedDate).toLocaleDateString('default', { month: 'long', day: 'numeric' }) : 'Select a date'}
               </h4>
-
               {selectedDate ? (
                 (() => {
                   const dayEvents = allEvents.filter(e => e.date === selectedDate);
                   const dayTasks = tasks.filter(t => t.dueDate && t.dueDate.startsWith(selectedDate));
-
-                  if (dayEvents.length === 0 && dayTasks.length === 0) {
-                    return <p className="text-sm text-gray-500 text-center py-4">No events or tasks scheduled.</p>;
-                  }
-
+                  if (dayEvents.length === 0 && dayTasks.length === 0) return <p className="text-center text-m-ink-3 py-6 text-sm font-semibold">No plans on this date.</p>;
                   return (
-                    <div className="flex flex-col gap-3">
+                    <div className="space-y-2">
                       {dayEvents.map(event => (
-                        <div key={event.id} className="flex items-center gap-3 p-2 bg-white/5 border border-white/5 rounded-xl">
-                          <div
-                            className="size-10 rounded-lg bg-cover bg-center shrink-0"
-                            style={{ backgroundImage: `url("${event.imageUrl}")` }}
-                          />
+                        <div key={event.id} className="m-card-subtle flex items-center gap-3 p-2.5 rounded-xl">
+                          <img src={event.imageUrl} alt="" className="size-11 rounded-lg object-cover border-2 border-[#111111]" />
                           <div className="flex-1 min-w-0">
-                            <h5 className="text-sm font-bold text-white truncate">{event.title}</h5>
-                            <p className="text-xs text-teal-400 font-medium">{formatTime(event.time)} • Event</p>
+                            <h5 className="font-black text-xs uppercase text-m-ink truncate">{event.title}</h5>
+                            <p className="text-xs font-semibold text-m-ink-3">{formatTime(event.time)} · {event.location}</p>
                           </div>
                         </div>
                       ))}
                       {dayTasks.map(task => (
-                        <div key={task.id} className="flex items-center gap-3 p-3 bg-white/5 rounded-xl">
-                          <div className={`size-3 rounded-full border-[3px] ${task.isCompleted ? 'bg-emerald-400 border-emerald-400' : 'border-gray-500'}`} />
-                          <div className="flex-1 min-w-0">
-                            <h5 className={`text-sm font-bold truncate ${task.isCompleted ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</h5>
-                            <p className="text-xs text-emerald-400 font-medium">Task</p>
-                          </div>
+                        <div key={task.id} className="m-card-subtle flex items-center gap-3 p-2.5 rounded-xl">
                           <button
-                            onClick={(e) => { e.stopPropagation(); confirmTaskDelete(task.id); }}
-                            className="p-2 bg-red-500/10 text-red-400 rounded-full hover:bg-red-500/20 transition-colors shrink-0"
-                            title="Delete Task"
+                            type="button"
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              const next = !task.isCompleted;
+                              const updated = { ...task, isCompleted: next };
+                              handleTaskUpdate(updated);
+                              const { error } = await supabase
+                                .from('tasks')
+                                .update({ is_completed: next })
+                                .eq('id', task.id);
+                              if (error) {
+                                console.error('Failed to toggle task in calendar:', error);
+                                setTasks(prev => prev.map(t => (t.id === task.id ? task : t)));
+                                showNotice(`Could not update task: ${error.message}`);
+                              }
+                            }}
+                            aria-pressed={task.isCompleted}
+                            aria-label={task.isCompleted ? 'Mark as not done' : 'Mark as done'}
+                            className={`size-6 shrink-0 rounded-md border-2 border-[#111111] shadow-[1.5px_1.5px_0_#111111] flex items-center justify-center cursor-pointer transition-colors ${task.isCompleted ? 'bg-neo-lime text-[#111111]' : 'bg-white hover:bg-neo-lime'}`}
                           >
-                            <span className="material-symbols-outlined text-[20px]">delete</span>
+                            {task.isCompleted && <span className="material-symbols-outlined text-[14px]">check</span>}
+                          </button>
+                          <div className="flex-1 min-w-0">
+                            <h5 className={`text-xs font-black uppercase truncate ${task.isCompleted ? 'text-m-ink-3 line-through' : 'text-m-ink'}`}>{task.title}</h5>
+                            <p className="text-[11px] font-bold text-m-ink-3">Task</p>
+                          </div>
+                          <button onClick={(e) => { e.stopPropagation(); confirmTaskDelete(task.id); }} className="p-1 text-m-ink-3 hover:text-[#FF5C39]">
+                            <span className="material-symbols-outlined text-[16px]">delete</span>
                           </button>
                         </div>
                       ))}
                     </div>
                   );
                 })()
-              ) : (
-                <p className="text-sm text-gray-500 text-center py-4">Tap a date to see agenda.</p>
-              )}
+              ) : <p className="text-center text-m-ink-3 py-6 text-sm">Click a date to see its schedule.</p>}
             </div>
           </div>
         </div>
       )}
 
-      {/* ========================================= */}
-      {/* ✨ 1. ANIMATED GRADIENT ACCENT BAR        */}
-      {/* ========================================= */}
-      <div className="animate-gradient-bar h-[3px] w-full sticky top-0 z-50" />
-
-      {/* ========================================= */}
-      {/* ✨ 2. DARK GLASSMORPHISM HEADER           */}
-      {/* ========================================= */}
-      <div className="sticky top-[3px] z-40">
-        <div
-          className="mx-3 mt-3 rounded-2xl p-4 dark-glass-header shadow-lg"
-        >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3.5">
-              <div className="relative">
-                <div
-                  className="bg-center bg-no-repeat aspect-square bg-cover rounded-full size-12 ring-2 ring-white/20 shadow-md"
-                  style={{ backgroundImage: `url("${user?.avatar || 'https://ui-avatars.com/api/?name=User'}")` }}
-                />
-                <div className="absolute bottom-0 right-0 size-3.5 bg-emerald-400 border-[2.5px] border-[#1a1a1a] rounded-full animate-pulse-dot"></div>
-              </div>
-              <div>
-                <p className="text-gray-400 text-xs font-semibold tracking-wide uppercase">Welcome back</p>
-                <h2 className="text-white text-xl font-extrabold leading-tight">{user?.name}</h2>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setShowNotifications(!showNotifications)}
-                className={`relative flex items-center justify-center rounded-full size-11 transition-all hover:scale-105 active:scale-95 shadow-sm ${showNotifications ? 'bg-white text-black' : 'bg-white/10 text-white border border-white/10'}`}
-              >
-                <span className="material-symbols-outlined text-[22px]">notifications</span>
-                <span className="absolute top-2 right-2.5 size-2 bg-red-500 rounded-full border border-[#1a1a1a]"></span>
-              </button>
-            </div>
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 m-header px-4 py-3">
+        <div className="flex items-center justify-between gap-3">
+          {/* Left: EventSync Logo */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/pwa-192x192.png"
+              alt="EventSync"
+              className="size-9 rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] shrink-0"
+            />
+            <span className="text-base font-black uppercase tracking-tight text-m-ink">EventSync</span>
           </div>
-          <NotificationCenter isOpen={showNotifications} onClose={() => setShowNotifications(false)} />
-        </div>
-      </div>
 
-      {/* Search Bar */}
-      <div className="px-5 mt-4">
-        <div className="relative group">
-          <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 group-focus-within:text-teal-400 transition-colors">
-            <span className="material-symbols-outlined">search</span>
+          {/* Right: Theme & Notifications */}
+          <div className="flex items-center gap-2 relative">
+            <button onClick={toggleTheme} title={theme === 'light' ? 'Dark Mode' : 'Light Mode'} className="m-btn-icon">
+              <span className="material-symbols-outlined text-[18px]">{theme === 'light' ? 'dark_mode' : 'light_mode'}</span>
+            </button>
+            <button
+              onClick={() => setShowNotifications(!showNotifications)}
+              className={`m-btn-icon relative ${showNotifications ? '!bg-neo-lime !text-[#111111]' : ''}`}
+            >
+              <span className="material-symbols-outlined text-[18px]">notifications</span>
+              <span className="absolute -top-1 -right-1 size-2.5 bg-neo-coral border border-[#111111] rounded-full" />
+            </button>
+            <NotificationCenter isOpen={showNotifications} onClose={() => setShowNotifications(false)} />
+          </div>
+        </div>
+      </header>
+
+      <div className="px-4 pt-4 space-y-5">
+        {/* Search Input */}
+        <div className="relative">
+          <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-m-ink-3 pointer-events-none">
+            <span className="material-symbols-outlined text-[19px]">search</span>
           </span>
           <input
-            className="w-full h-12 pl-12 pr-4 dark-search-input rounded-2xl text-white placeholder-gray-500 font-medium"
-            placeholder="Search events..."
+            className="m-input w-full h-11 pl-10 pr-9 rounded-xl text-sm font-bold outline-none"
+            placeholder="SEARCH EVENTS, VENUES..."
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
+          {searchQuery && (
+            <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-m-ink-3 hover:text-m-ink">
+              <span className="material-symbols-outlined text-[17px]">close</span>
+            </button>
+          )}
         </div>
-      </div>
 
-
-      {/* ========================================= */}
-      {/* ✨ 10. HERO BANNER CAROUSEL (Happening Today) */}
-      {/* ========================================= */}
-      {!showAllFeatured && upcomingToday.length > 0 && (
-        <section className="px-4 mt-2">
-          <h3 className="text-sm font-bold text-gray-500 uppercase tracking-widest mb-3 px-1">Happening Today</h3>
-          <div className="relative overflow-hidden rounded-3xl shadow-xl shadow-black/30" style={{ minHeight: 200 }}>
-            {upcomingToday.map((event, idx) => (
-              <div
-                key={event.id}
-                className={`absolute inset-0 transition-all duration-700 ${idx === heroIndex ? 'opacity-100 scale-100' : 'opacity-0 scale-105'}`}
-              >
-                <div
-                  className="absolute inset-0 bg-cover bg-center"
-                  style={{ backgroundImage: `url("${event.imageUrl}")` }}
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
-                <div className="absolute bottom-0 left-0 w-full p-6 text-white">
-                  <h4 className="text-2xl font-extrabold leading-tight mb-1">{event.title}</h4>
-                  <div className="flex items-center gap-4 text-white/70 text-xs font-medium">
-                    <div className="flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-[14px]">schedule</span>
-                      <span>{formatTime(event.time)}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-[14px]">location_on</span>
-                      <span className="truncate max-w-[150px]">{event.location}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))}
-            <div className="relative opacity-0 pointer-events-none p-6" style={{ minHeight: 200 }}>
-              <div className="h-full"></div>
-            </div>
-            {upcomingToday.length > 1 && (
-              <div className="absolute bottom-3 right-4 flex gap-1.5 z-10">
-                {upcomingToday.map((_, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => setHeroIndex(idx)}
-                    className={`rounded-full transition-all duration-300 ${idx === heroIndex ? 'w-6 h-2 bg-white' : 'w-2 h-2 bg-white/40'}`}
-                  />
-                ))}
-              </div>
-            )}
+        {/* ===================================================== */}
+        {/* FEATURED PASSES (TOP — MATCHES REFERENCE TICKET STUB) */}
+        {/* ===================================================== */}
+        <section className="space-y-3.5">
+          <div className="flex items-center justify-between px-0.5">
+            <h2 className="text-xs font-black uppercase tracking-widest text-m-ink flex items-center gap-2">
+              <span className="size-2.5 rounded-full bg-neo-coral border border-[#111111]" />
+              Featured
+            </h2>
+            <button
+              onClick={() => setShowAllFeatured(!showAllFeatured)}
+              className="text-[11px] font-black uppercase tracking-wider text-m-ink hover:underline flex items-center gap-0.5"
+            >
+              {showAllFeatured ? 'Show Less' : 'See All'}
+              <span className="material-symbols-outlined text-[15px]">{showAllFeatured ? 'expand_less' : 'chevron_right'}</span>
+            </button>
           </div>
-        </section>
-      )}
 
-      {/* Featured Events */}
-      <section className="mt-6">
-        <div className="flex items-center justify-between px-5 mb-4">
-          <h2 className="text-xl font-bold text-white">Featured Events</h2>
-          <button
-            onClick={() => setShowAllFeatured(!showAllFeatured)}
-            className="text-sm font-bold text-teal-400 hover:text-teal-300 transition-colors flex items-center gap-0.5"
-          >
-            {showAllFeatured ? 'Show Less' : 'See All'} <span className="material-symbols-outlined text-[16px]">{showAllFeatured ? 'expand_less' : 'chevron_right'}</span>
-          </button>
-        </div>
+          {featuredEvents.length === 0 ? (
+            <div className="m-card rounded-2xl p-8 text-center">
+              <p className="text-sm font-black uppercase text-m-ink">No featured passes yet</p>
+              <p className="text-xs font-semibold text-m-ink-3 mt-1">Tap the + button below to create your first event.</p>
+            </div>
+          ) : (
+            <div
+              className={
+                showAllFeatured
+                  ? 'grid grid-cols-1 sm:grid-cols-2 gap-4'
+                  : 'flex overflow-x-auto hide-scrollbar gap-4 pb-2 pr-2 snap-x snap-mandatory'
+              }
+            >
+              {featuredEvents.map((event, idx) => {
+                const dp = getDateParts(event.date);
+                const accentBg = idx % 3 === 0 ? 'bg-neo-coral' : idx % 3 === 1 ? 'bg-neo-cobalt' : 'bg-neo-lime';
+                const pillBg = idx % 2 === 0 ? 'bg-neo-lime' : 'bg-neo-coral';
+                const now = new Date();
+                const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+                const eventKey = toLocalDateKey(event.date);
+                const statusTag =
+                  eventKey === todayKey
+                    ? { label: 'TODAY', cls: 'bg-neo-coral text-white' }
+                    : eventKey > todayKey
+                      ? { label: 'UPCOMING', cls: 'bg-neo-cobalt text-white' }
+                      : { label: 'HOSTED', cls: 'bg-m-surface text-m-ink' };
 
-        {featuredEvents.length === 0 ? (
-          <div className="px-5 text-gray-500 text-sm">No events found.</div>
-        ) : (
-          <div className={`px-5 ${showAllFeatured ? 'grid grid-cols-1 gap-5' : 'flex overflow-x-auto hide-scrollbar gap-5 pb-4 snap-x snap-mandatory'}`}>
-            {featuredEvents.map((event) => (
-              <div key={event.id} className={`snap-center shrink-0 ${showAllFeatured ? 'w-full' : 'w-[88%] max-w-[340px]'} relative aspect-[16/10] group cursor-pointer shadow-lg shadow-black/30 hover:shadow-xl transition-all duration-300 active:scale-95`}>
-                <div className="absolute inset-0 rounded-3xl overflow-hidden transform-gpu">
+                return (
                   <div
-                    className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-110 group-active:scale-110"
-                    style={{ backgroundImage: `url("${event.imageUrl}")` }}
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+                    key={event.id}
+                    className={`m-card m-card-interactive snap-start shrink-0 rounded-2xl overflow-hidden flex flex-col h-[270px] ${showAllFeatured ? 'w-full' : 'w-[88%] sm:w-[360px]'
+                      }`}
+                  >
+                    {/* Full-Image Ticket Face */}
+                    <div className="relative flex-1 min-h-0 flex flex-col justify-between p-3.5 overflow-hidden">
+                      <div
+                        className="absolute inset-0 bg-cover bg-center"
+                        style={{ backgroundImage: `url("${event.imageUrl}")` }}
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/45" />
 
-                  <div className="absolute bottom-0 left-0 w-full p-5 flex flex-col gap-1.5">
-                    <h3 className="text-white text-2xl font-bold leading-tight">{event.title}</h3>
-                    <div className="flex items-center gap-4 text-white/80 text-xs font-medium">
-                      <div className="flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-[16px]">calendar_today</span>
-                        <span>{event.date} • {formatTime(event.time)}</span>
+                      {/* Top Row: Category + Status Tag + Pass Code + Controls */}
+                      <div className="relative z-10 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={`${statusTag.cls} border-2 border-[#111111] shadow-[2px_2px_0_#111111] rounded-lg px-2 py-0.5 text-[10px] font-black uppercase tracking-wider shrink-0`}>
+                            {statusTag.label}
+                          </span>
+                          <span className={`${pillBg} border-2 border-[#111111] shadow-[2px_2px_0_#111111] rounded-lg px-2 py-0.5 text-[10px] font-black uppercase tracking-wider truncate`}>
+                            {event.category || 'FEATURED'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[10px] font-bold text-white bg-black/55 border border-white/25 rounded-md px-2 py-0.5 tracking-wider">
+                            {getPassCode(event.id)}
+                          </span>
+                          <ReminderButton eventId={event.id} googleEventId={event.googleCalendarEventId} className="scale-90" />
+                          {user?.id === event.creatorId && (
+                            <button
+                              onClick={(e) => { e.stopPropagation(); setEventToDelete(event.id); }}
+                              className="size-7 rounded-lg border-2 border-[#111111] bg-neo-coral text-white flex items-center justify-center shadow-[2px_2px_0_#111111]"
+                              title="Delete"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">delete</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-[16px]">location_on</span>
-                        <span className="truncate max-w-[120px]">{event.location}</span>
+
+                      {/* Bottom Row: Date Stub + Event Title & Location */}
+                      <div className="relative z-10 flex items-end gap-3 text-white">
+                        <div className={`${accentBg} border-2 border-[#111111] shadow-[3px_3px_0_#111111] rounded-xl w-14 py-2 px-1 flex flex-col items-center justify-center shrink-0`}>
+                          <span className="text-[9px] font-black tracking-wider leading-none">{dp.dow}</span>
+                          <span className="text-2xl font-black leading-none my-0.5 tabular-nums">{dp.day}</span>
+                          <span className="text-[9px] font-black tracking-wider leading-none">{dp.month}</span>
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-0.5 pb-0.5">
+                          <h3 className="text-lg font-black uppercase leading-tight tracking-tight text-white line-clamp-2 drop-shadow-sm">
+                            {event.title}
+                          </h3>
+                          <p className="text-xs font-bold text-white/90 truncate flex items-center gap-1 tabular-nums">
+                            <span className="material-symbols-outlined text-[13px]">schedule</span>
+                            {formatTime(event.time)} · {event.location}
+                          </p>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </div>
 
-                <div className="absolute inset-0 z-10 pointer-events-none">
-                  {/* @ts-ignore */}
-                  {user?.id === event.creatorId && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); setEventToDelete(event.id); }}
-                      className="absolute top-4 left-4 bg-red-500/90 hover:bg-red-600 backdrop-blur-sm text-white size-8 flex items-center justify-center rounded-lg shadow-sm transition-colors pointer-events-auto"
-                    >
-                      <span className="material-symbols-outlined text-[18px]">delete</span>
-                    </button>
-                  )}
-
-                  <div className="absolute top-4 right-4 flex items-center gap-2 pointer-events-auto">
-                    <ReminderButton eventId={event.id} googleEventId={event.googleCalendarEventId} />
-                    <div className="bg-black/40 backdrop-blur-md border border-white/20 text-white size-8 flex items-center justify-center rounded-full">
-                      <span className="material-symbols-outlined text-[18px]">favorite</span>
+                    {/* Perforation Divider + Bottom Barcode Stub */}
+                    <div className="ticket-perf shrink-0 px-4 py-2.5 flex items-center justify-between gap-3 bg-m-surface">
+                      <div className="barcode-h h-7 flex-1 max-w-[115px] rounded-[1px] opacity-90" />
+                      <button
+                        onClick={() => onNavigate('gallery')}
+                        className="bg-neo-cobalt border-2 border-[#111111] shadow-[2px_2px_0_#111111] hover:translate-x-[-1px] hover:translate-y-[-1px] hover:shadow-[3px_3px_0_#111111] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shrink-0"
+                      >
+                        <span>Sync Photos</span>
+                        <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
+                      </button>
                     </div>
                   </div>
-                </div>
-              </div>
-            ))}
-          </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* ===================================================== */}
+        {/* QUICK ACTIONS (BOLD PATTERNED BG: COBALT/LIME/CORAL)  */}
+        {/* ===================================================== */}
+        {!showAllFeatured && (
+          <section className="grid grid-cols-3 gap-3">
+            <button
+              onClick={() => setIsCalendarOpen(true)}
+              className="neo-pattern-grid border-2 border-[#111111] shadow-[4px_4px_0_#111111] hover:translate-x-[-2px] hover:translate-y-[-2px] hover:shadow-[6px_6px_0_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all rounded-2xl py-4 px-2 flex flex-col items-center gap-1.5"
+            >
+              <span className="size-10 rounded-xl bg-white/20 border-2 border-white/50 flex items-center justify-center">
+                <span className="material-symbols-outlined text-[22px]">calendar_month</span>
+              </span>
+              <span className="text-[11px] font-black uppercase tracking-wider">Calendar</span>
+            </button>
+
+            <button
+              onClick={() => setShowTicketsModal(true)}
+              className="neo-pattern-stripes border-2 border-[#111111] shadow-[4px_4px_0_#111111] hover:translate-x-[-2px] hover:translate-y-[-2px] hover:shadow-[6px_6px_0_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all rounded-2xl py-4 px-2 flex flex-col items-center gap-1.5"
+            >
+              <span className="size-10 rounded-xl bg-white/75 border-2 border-[#111111] flex items-center justify-center">
+                <span className="material-symbols-outlined text-[22px]">confirmation_number</span>
+              </span>
+              <span className="text-[11px] font-black uppercase tracking-wider">Tickets</span>
+            </button>
+
+            <button
+              onClick={() => setShowInvitesModal(true)}
+              className="neo-pattern-dots border-2 border-[#111111] shadow-[4px_4px_0_#111111] hover:translate-x-[-2px] hover:translate-y-[-2px] hover:shadow-[6px_6px_0_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all rounded-2xl py-4 px-2 flex flex-col items-center gap-1.5"
+            >
+              <span className="size-10 rounded-xl bg-black/20 border-2 border-white/50 flex items-center justify-center">
+                <span className="material-symbols-outlined text-[22px]">groups</span>
+              </span>
+              <span className="text-[11px] font-black uppercase tracking-wider">Invites</span>
+            </button>
+          </section>
         )}
-      </section>
 
-      {/* ========================================= */}
-      {/* ✨ 7. QUICK ACTIONS AS FLOATING BUBBLES   */}
-      {/* ========================================= */}
-      {!showAllFeatured && (
-        <section className="px-5 py-8 mt-4">
-          <h3 className="text-white text-lg font-bold mb-5">Quick Actions</h3>
-          <div className="grid grid-cols-3 gap-6 place-items-center">
-            <button onClick={() => setIsCalendarOpen(true)} className="flex flex-col items-center gap-2.5 group animate-bubble">
-              <div className="size-[68px] rounded-full bg-gradient-to-br from-teal-400 to-cyan-500 text-white flex items-center justify-center shadow-lg shadow-teal-400/20 group-hover:shadow-xl group-hover:scale-110 transition-all duration-300">
-                <span className="material-symbols-outlined text-[28px]">calendar_month</span>
-              </div>
-              <span className="text-xs font-semibold text-gray-300">Calendar</span>
+        {/* Brutalist Stats Strip (Clickable Filters) */}
+        {!showAllFeatured && (
+          <section className="grid grid-cols-3 gap-3">
+            <button
+              type="button"
+              onClick={() => setActiveFilter(prev => prev === 'this_week' ? 'all' : 'this_week')}
+              className={`m-card rounded-2xl p-3 text-left transition-all cursor-pointer ${
+                activeFilter === 'this_week'
+                  ? 'bg-neo-cobalt text-white -translate-y-0.5 shadow-[5px_5px_0_#111111]'
+                  : 'hover:-translate-y-0.5'
+              }`}
+            >
+              <p className={`text-[10px] font-black uppercase tracking-widest ${activeFilter === 'this_week' ? 'text-white/85' : 'text-m-ink-3'}`}>This Week</p>
+              <p className={`text-2xl font-black tabular-nums mt-0.5 leading-none ${activeFilter === 'this_week' ? 'text-white' : 'text-m-ink'}`}>{thisWeekEvents.length}</p>
             </button>
-            <button onClick={() => setShowTicketsModal(true)} className="flex flex-col items-center gap-2.5 group animate-bubble animate-bubble-delay-1">
-              <div className="size-[68px] rounded-full bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center shadow-lg shadow-amber-400/20 group-hover:shadow-xl group-hover:scale-110 transition-all duration-300">
-                <span className="material-symbols-outlined text-[28px]">confirmation_number</span>
-              </div>
-              <span className="text-xs font-semibold text-gray-300">Tickets</span>
+            <button
+              type="button"
+              onClick={() => setActiveFilter(prev => prev === 'pending' ? 'all' : 'pending')}
+              className={`m-card rounded-2xl p-3 text-left transition-all cursor-pointer ${
+                activeFilter === 'pending'
+                  ? 'bg-neo-coral text-white -translate-y-0.5 shadow-[5px_5px_0_#111111]'
+                  : 'hover:-translate-y-0.5'
+              }`}
+            >
+              <p className={`text-[10px] font-black uppercase tracking-widest ${activeFilter === 'pending' ? 'text-white/85' : 'text-[#FF5C39]'}`}>Pending</p>
+              <p className={`text-2xl font-black tabular-nums mt-0.5 leading-none ${activeFilter === 'pending' ? 'text-white' : 'text-m-ink'}`}>{stats.pendingTasks}</p>
             </button>
-            <button className="flex flex-col items-center gap-2.5 group animate-bubble animate-bubble-delay-2">
-              <div className="size-[68px] rounded-full bg-gradient-to-br from-violet-400 to-purple-500 text-white flex items-center justify-center shadow-lg shadow-violet-400/20 group-hover:shadow-xl group-hover:scale-110 transition-all duration-300">
-                <span className="material-symbols-outlined text-[28px]">groups</span>
-              </div>
-              <span className="text-xs font-semibold text-gray-300">Invites</span>
+            <button
+              type="button"
+              onClick={() => setActiveFilter(prev => prev === 'done' ? 'all' : 'done')}
+              className={`m-card rounded-2xl p-3 text-left transition-all cursor-pointer ${
+                activeFilter === 'done'
+                  ? 'bg-neo-lime text-[#111111] -translate-y-0.5 shadow-[5px_5px_0_#111111]'
+                  : 'hover:-translate-y-0.5'
+              }`}
+            >
+              <p className={`text-[10px] font-black uppercase tracking-widest ${activeFilter === 'done' ? 'text-[#111111]/80' : 'text-emerald-600'}`}>Done</p>
+              <p className={`text-2xl font-black tabular-nums mt-0.5 leading-none ${activeFilter === 'done' ? 'text-[#111111]' : 'text-m-ink'}`}>{stats.completedTasks}</p>
             </button>
-          </div>
-        </section>
-      )}
+          </section>
+        )}
 
-      {/* ========================================= */}
-      {/* ✨ 5. STATS DASHBOARD STRIP               */}
-      {/* ========================================= */}
-      {!showAllFeatured && (
-        <section className="px-4 mt-2 animate-fade-slide-up">
-          <div className="grid grid-cols-3 gap-3">
-            <div className="dark-stat-card">
-              <div className="flex justify-center mb-1.5">
-                <span className="material-symbols-outlined text-[22px] text-teal-400">event</span>
-              </div>
-              <p className="text-2xl font-extrabold text-white">{stats.eventsThisWeek}</p>
-              <p className="text-[10px] font-semibold text-teal-400 uppercase tracking-wider mt-0.5">This Week</p>
-            </div>
-            <div className="dark-stat-card">
-              <div className="flex justify-center mb-1.5">
-                <span className="material-symbols-outlined text-[22px] text-amber-400">task_alt</span>
-              </div>
-              <p className="text-2xl font-extrabold text-white">{stats.pendingTasks}</p>
-              <p className="text-[10px] font-semibold text-amber-400 uppercase tracking-wider mt-0.5">Pending</p>
-            </div>
-            <div className="dark-stat-card">
-              <div className="flex justify-center mb-1.5">
-                <span className="material-symbols-outlined text-[22px] text-emerald-400">check_circle</span>
-              </div>
-              <p className="text-2xl font-extrabold text-white">{stats.completedTasks}</p>
-              <p className="text-[10px] font-semibold text-emerald-400 uppercase tracking-wider mt-0.5">Done</p>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* ========================================= */}
-      {/* ✨ 3. HORIZONTAL DATE SCROLLER            */}
-      {/* ========================================= */}
-      {!showAllFeatured && (
-        <div className="mt-8 px-3">
-          <div
-            ref={dateScrollerRef}
-            className="flex gap-2 overflow-x-auto hide-scrollbar pb-2 snap-x snap-mandatory"
-          >
+        {/* Date Strip */}
+        {!showAllFeatured && (
+          <div ref={dateScrollerRef} className="flex gap-2 overflow-x-auto hide-scrollbar snap-x py-1">
             {dateScrollerDates.map((d, i) => {
               const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-              const isSelected = selectedDate === dateStr;
+              const isSelected = selectedDate === dateStr && activeFilter === 'date';
               const isToday = d.toDateString() === new Date().toDateString();
               const { hasEvent, hasTask } = dateHasActivity(d);
-              const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+              const dayNames = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
               return (
                 <button
                   key={i}
-                  onClick={() => setSelectedDate(dateStr)}
-                  className={`snap-center shrink-0 flex flex-col items-center gap-1 px-3 py-2.5 rounded-2xl min-w-[52px] transition-all duration-200
-                    ${isSelected
-                      ? 'bg-gradient-to-br from-teal-400 to-cyan-500 text-white shadow-lg shadow-teal-400/20 scale-105'
-                      : isToday
-                        ? 'bg-white/10 text-white border border-white/15'
-                        : 'bg-[#1a1a1a] text-gray-400 border border-white/5 hover:border-white/15'
+                  onClick={() => {
+                    if (selectedDate === dateStr && activeFilter === 'date') {
+                      setActiveFilter('all');
+                    } else {
+                      setSelectedDate(dateStr);
+                      setActiveFilter('date');
                     }
-                  `}
+                  }}
+                  className={`snap-center shrink-0 flex flex-col items-center gap-1 px-3 py-2 rounded-xl min-w-[54px] border-2 border-[#111111] transition-all cursor-pointer ${isSelected
+                    ? 'bg-neo-cobalt text-white shadow-[3px_3px_0_#111111] -translate-y-0.5'
+                    : isToday
+                      ? 'bg-neo-lime text-[#111111] shadow-[2px_2px_0_#111111]'
+                      : 'bg-m-surface shadow-[2px_2px_0_#111111] text-m-ink'
+                    }`}
                 >
-                  <span className={`text-[10px] font-bold uppercase tracking-wider ${isSelected ? 'text-teal-200' : 'text-gray-500'}`}>
-                    {dayNames[d.getDay()]}
-                  </span>
-                  <span className={`text-lg font-extrabold ${isSelected ? 'text-white' : ''}`}>
-                    {d.getDate()}
-                  </span>
-                  <div className="flex gap-1">
-                    {hasEvent && <div className={`size-1.5 rounded-full ${isSelected ? 'bg-teal-200' : 'bg-teal-400'}`}></div>}
-                    {hasTask && <div className={`size-1.5 rounded-full ${isSelected ? 'bg-emerald-200' : 'bg-emerald-400'}`}></div>}
+                  <span className="text-[10px] font-black tracking-wider opacity-85">{dayNames[d.getDay()]}</span>
+                  <span className="text-base font-black tabular-nums leading-none">{d.getDate()}</span>
+                  <div className="flex gap-1 h-1 items-center mt-0.5">
+                    {hasEvent && <div className="size-1 rounded-full bg-current" />}
+                    {hasTask && <div className="size-1 rounded-full bg-[#FF5C39]" />}
                   </div>
                 </button>
               );
             })}
           </div>
-        </div>
-      )}
+        )}
 
-      {/* ========================================= */}
-      {/* ✨ 9. TASKS WITH PROGRESS RING            */}
-      {/* ========================================= */}
-      {!showAllFeatured && (
-        <section className="px-5 mt-4">
-          <div className="flex items-center justify-between mb-5">
-            <h3 className="text-xl font-bold text-white">Tasks & Agenda</h3>
-            <button className="text-sm font-bold text-teal-400 hover:text-teal-300 transition-colors">View All</button>
-          </div>
+        {/* Filtered Schedule / Tasks Section */}
+        {!showAllFeatured && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between px-0.5">
+              <h3 className="text-xs font-black uppercase tracking-widest text-m-ink flex items-center gap-2">
+                <span className={`size-2.5 rounded-full border border-[#111111] ${
+                  activeFilter === 'this_week' ? 'bg-neo-cobalt'
+                    : activeFilter === 'pending' ? 'bg-neo-coral'
+                    : activeFilter === 'done' ? 'bg-neo-lime'
+                    : activeFilter === 'date' ? 'bg-neo-cobalt'
+                    : 'bg-neo-lime'
+                }`} />
+                {activeFilter === 'this_week' && `This Week (${thisWeekEvents.length})`}
+                {activeFilter === 'pending' && `Pending Tasks (${stats.pendingTasks})`}
+                {activeFilter === 'done' && `Completed Tasks (${stats.completedTasks})`}
+                {activeFilter === 'date' && `${formatSelectedDateLabel(selectedDate)} (${selectedDateEvents.length + selectedDateTasks.length})`}
+                {activeFilter === 'all' && 'Tasks'}
+              </h3>
+              {activeFilter !== 'all' ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveFilter('all')}
+                  className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full border-2 border-[#111111] bg-m-surface text-m-ink hover:bg-neo-lime hover:text-[#111111] transition-colors"
+                >
+                  Show All
+                </button>
+              ) : (
+                <button onClick={() => onNavigate('dashboard')} className="text-[11px] font-black uppercase tracking-wider text-m-ink hover:underline">
+                  View All
+                </button>
+              )}
+            </div>
 
-          {/* Progress Ring + Summary */}
-          {stats.totalTasks > 0 && (
-            <div className="flex items-center gap-5 mb-5 p-4 bg-[#1a1a1a] rounded-2xl border border-white/5">
-              <div className="relative shrink-0">
-                <svg width="80" height="80" className="transform -rotate-90">
-                  <circle cx="40" cy="40" r="34" stroke="#2a2a2a" strokeWidth="6" fill="none" />
-                  <circle
-                    cx="40" cy="40" r="34"
-                    stroke="#0d9488"
-                    strokeWidth="6"
-                    fill="none"
-                    strokeLinecap="round"
-                    strokeDasharray={`${2 * Math.PI * 34}`}
-                    strokeDashoffset={`${2 * Math.PI * 34 - (taskProgress / 100) * 2 * Math.PI * 34}`}
-                    className="progress-ring-circle"
-                  />
-                </svg>
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <span className="text-lg font-extrabold text-white">{Math.round(taskProgress)}%</span>
+            {activeFilter === 'all' && stats.totalTasks > 0 && (
+              <div className="m-card rounded-2xl p-3.5 flex items-center gap-3.5">
+                <div className="size-11 rounded-xl bg-neo-lime border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center shrink-0">
+                  <span className="text-sm font-black tabular-nums">{taskProgress}%</span>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-black uppercase tracking-wider text-m-ink tabular-nums">
+                    {stats.completedTasks} / {stats.totalTasks} Tasks Completed
+                  </p>
+                  <div className="w-full h-2.5 bg-m-surface-2 border-2 border-[#111111] rounded-full overflow-hidden mt-1.5">
+                    <div className="h-full bg-neo-cobalt transition-all duration-500" style={{ width: `${taskProgress}%` }} />
+                  </div>
                 </div>
               </div>
-              <div>
-                <p className="text-white font-bold text-base">
-                  {stats.completedTasks} of {stats.totalTasks} tasks done
-                </p>
-                <p className="text-teal-400 text-sm font-medium mt-0.5">
-                  {stats.pendingTasks === 0 ? '🎉 All caught up!' : `${stats.pendingTasks} task${stats.pendingTasks > 1 ? 's' : ''} remaining`}
-                </p>
-              </div>
-            </div>
-          )}
-
-          <div className="flex flex-col gap-3">
-            {tasks.filter(t => !t.isCompleted).length === 0 ? (
-              <p className="text-gray-500 text-sm">No tasks pending. Great job! 🎉</p>
-            ) : (
-              tasks.filter(t => !t.isCompleted).slice(0, 3).map(task => (
-                <TaskItem
-                  key={task.id}
-                  task={task}
-                  onUpdate={handleTaskUpdate}
-                  onDelete={confirmTaskDelete}
-                />
-              ))
             )}
-          </div>
-        </section>
-      )}
 
-      {showTicketsModal && <TicketsListModal onClose={() => setShowTicketsModal(false)} />}
-
-      {/* Recommended (at very bottom) */}
-      {!showAllFeatured && recommendedEvents.length > 0 && (
-        <section className="px-5 mt-8 border-t border-white/5 pt-8">
-          <h3 className="text-lg font-bold text-white mb-5">Recommended For You</h3>
-          <div className="flex flex-col gap-4">
-            {recommendedEvents.map((event) => (
-              <div key={event.id} className="bg-[#1a1a1a] p-3 rounded-2xl flex gap-4 border border-white/5 hover:border-white/10 transition-colors cursor-pointer group">
-                <div
-                  className="w-24 aspect-square rounded-xl bg-cover bg-center shrink-0 relative overflow-hidden"
-                  style={{ backgroundImage: `url("${event.imageUrl}")` }}
-                />
-                <div className="flex flex-col justify-between py-1 flex-1">
-                  <div>
-                    <div className="flex justify-between items-center mb-1">
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide ${event.category === 'Wellness' ? 'text-emerald-400 bg-emerald-400/10 border border-emerald-400/20' : 'text-teal-400 bg-teal-400/10 border border-teal-400/20'
-                        }`}>
-                        {event.category}
-                      </span>
-                      <span className="text-[11px] font-medium text-gray-500 flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[12px]">near_me</span>
-                        {event.distance}
-                      </span>
-
-                      <div className="ml-auto flex items-center gap-1">
-                        <ReminderButton eventId={event.id} googleEventId={event.googleCalendarEventId} className="scale-90" />
-                        {/* @ts-ignore */}
-                        {user?.id === event.creatorId && (
-                          <button
-                            onClick={(e) => { e.stopPropagation(); setEventToDelete(event.id); }}
-                            className="text-red-400 hover:text-red-300 p-1"
-                          >
-                            <span className="material-symbols-outlined text-[16px]">delete</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <h4 className="text-white font-bold text-[15px] leading-snug line-clamp-2">{event.title}</h4>
-                    <p className="text-gray-500 text-xs font-medium mt-1">{event.date} • {formatTime(event.time)}</p>
+            {/* This Week Events View */}
+            {activeFilter === 'this_week' && (
+              <div className="flex flex-col gap-2.5">
+                {thisWeekEvents.length === 0 ? (
+                  <div className="m-card rounded-2xl p-6 text-center">
+                    <p className="text-sm font-black uppercase text-m-ink">No Events This Week</p>
+                    <p className="text-xs font-semibold text-m-ink-3 mt-0.5">Nothing scheduled in the next 7 days.</p>
                   </div>
-                  {event.attendeesCount && (
-                    <div className="flex items-center gap-2 mt-2">
-                      <div className="flex -space-x-2 overflow-hidden">
-                        {event.attendeesAvatars?.map((av, i) => (
-                          <img key={i} src={av} className="inline-block size-5 rounded-full ring-2 ring-[#1a1a1a] object-cover" alt="User" />
+                ) : (
+                  thisWeekEvents.map((event, idx) => renderCompactTicketStub(event, idx))
+                )}
+              </div>
+            )}
+
+            {/* Selected Date Events + Tasks View */}
+            {activeFilter === 'date' && (
+              <div className="space-y-3">
+                {selectedDateEvents.length === 0 && selectedDateTasks.length === 0 ? (
+                  <div className="m-card rounded-2xl p-6 text-center">
+                    <p className="text-sm font-black uppercase text-m-ink">Nothing Scheduled</p>
+                    <p className="text-xs font-semibold text-m-ink-3 mt-0.5">
+                      No events or tasks on {formatSelectedDateLabel(selectedDate)}.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {selectedDateEvents.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-m-ink-3 px-0.5">
+                          Events ({selectedDateEvents.length})
+                        </p>
+                        {selectedDateEvents.map((event, idx) => renderCompactTicketStub(event, idx))}
+                      </div>
+                    )}
+                    {selectedDateTasks.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-m-ink-3 px-0.5">
+                          Tasks ({selectedDateTasks.length})
+                        </p>
+                        {selectedDateTasks.map(task => (
+                          <TaskItem key={task.id} task={task} onUpdate={handleTaskUpdate} onDelete={confirmTaskDelete} />
                         ))}
                       </div>
-                      <span className="text-[10px] text-gray-500 font-semibold">+{event.attendeesCount} going</span>
-                    </div>
-                  )}
-                  {event.id === 'r2' && (
-                    <div className="flex items-center gap-1.5 mt-2">
-                      <span className="text-[10px] text-white font-semibold flex items-center gap-1 bg-yellow-500/10 px-1.5 py-0.5 rounded-md border border-yellow-500/20">
-                        <span className="material-symbols-outlined text-[12px] text-amber-400 fill-amber-400">star</span>
-                        4.9
-                      </span>
-                      <span className="text-[10px] text-gray-500">(120 reviews)</span>
-                    </div>
-                  )}
-                </div>
+                    )}
+                  </>
+                )}
               </div>
-            ))}
-          </div>
-        </section>
-      )}
+            )}
 
+            {/* Pending Tasks View */}
+            {activeFilter === 'pending' && (
+              <div className="flex flex-col gap-2.5">
+                {tasks.filter(t => !t.isCompleted).length === 0 ? (
+                  <div className="m-card rounded-2xl p-6 text-center">
+                    <p className="text-sm font-black uppercase text-m-ink">All Caught Up!</p>
+                    <p className="text-xs font-semibold text-m-ink-3 mt-0.5">No pending tasks remaining.</p>
+                  </div>
+                ) : (
+                  tasks.filter(t => !t.isCompleted).map(task => (
+                    <TaskItem key={task.id} task={task} onUpdate={handleTaskUpdate} onDelete={confirmTaskDelete} />
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Completed Tasks View */}
+            {activeFilter === 'done' && (
+              <div className="flex flex-col gap-2.5">
+                {tasks.filter(t => t.isCompleted).length === 0 ? (
+                  <div className="m-card rounded-2xl p-6 text-center">
+                    <p className="text-sm font-black uppercase text-m-ink">No Completed Tasks Yet</p>
+                    <p className="text-xs font-semibold text-m-ink-3 mt-0.5">Check off a task to see it here.</p>
+                  </div>
+                ) : (
+                  tasks.filter(t => t.isCompleted).map(task => (
+                    <TaskItem key={task.id} task={task} onUpdate={handleTaskUpdate} onDelete={confirmTaskDelete} />
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Default All View */}
+            {activeFilter === 'all' && (
+              <div className="flex flex-col gap-2.5">
+                {tasks.filter(t => !t.isCompleted).length === 0 ? (
+                  <div className="m-card rounded-2xl p-6 text-center">
+                    <p className="text-sm font-black uppercase text-m-ink">All Caught Up!</p>
+                    <p className="text-xs font-semibold text-m-ink-3 mt-0.5">No pending tasks remaining.</p>
+                  </div>
+                ) : (
+                  tasks.filter(t => !t.isCompleted).slice(0, 4).map(task => (
+                    <TaskItem key={task.id} task={task} onUpdate={handleTaskUpdate} onDelete={confirmTaskDelete} />
+                  ))
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* More Events (Compact Ticket Stubs) */}
+        {!showAllFeatured && recommendedEvents.length > 0 && (
+          <section className="pt-2 space-y-3 pb-6">
+            <h3 className="text-xs font-black uppercase tracking-widest text-m-ink px-0.5">More Passes</h3>
+            <div className="space-y-3">
+              {recommendedEvents.map((event, idx) => renderCompactTicketStub(event, idx + 1))}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {showTicketsModal && <TicketsListModal onClose={() => setShowTicketsModal(false)} />}
+      {showInvitesModal && <InvitesModal events={allEvents} onClose={() => setShowInvitesModal(false)} />}
     </div>
   );
 };

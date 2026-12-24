@@ -130,12 +130,12 @@ export const listCalendarEvents = async (providerToken: string, timeMin: string,
 
         if (!response.ok) {
             console.error('Calendar List Error:', data);
-            throw new Error(data.error?.message || 'Failed to list calendar events');
+            return null;
         }
 
         return data.items || [];
     } catch (error) {
         console.error('Error in listCalendarEvents:', error);
-        return [];
+        return null;
     }
 };

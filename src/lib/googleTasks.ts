@@ -78,9 +78,13 @@ export const listGoogleTasks = async (providerToken: string) => {
             },
         });
         const data = await response.json();
+        if (!response.ok) {
+            console.error('Google Tasks List Error:', data);
+            return null;
+        }
         return data.items || [];
     } catch (error) {
         console.error('Error listing Google Tasks:', error);
-        return [];
+        return null;
     }
 };

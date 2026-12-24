@@ -1,234 +1,316 @@
-
-import React, { createContext, useState, useEffect, useContext } from 'react';
-import { User as SupabaseUser } from '@supabase/supabase-js';
+import React, { createContext, useState, useEffect, useContext, useCallback } from 'react';
+import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
-import { User } from '../types';
+import type { User } from '../types';
 
 interface AuthContextType {
-    user: User | null;
-    signInWithPassword: (email: string, password: string) => Promise<void>;
-    signUp: (email: string, password: string, name: string) => Promise<void>;
-    logout: () => Promise<void>;
-    isLoading: boolean;
-    signInWithGoogle: () => Promise<void>;
-    refreshProfile: () => Promise<void>;
+  user: User | null;
+  signInWithPassword: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string, name: string) => Promise<void>;
+  logout: () => Promise<void>;
+  isLoading: boolean;
+  signInWithGoogle: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
+  setUserAvatar: (avatarUrl: string | undefined) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const PROFILE_FETCH_TIMEOUT_MS = 4000;
+const SESSION_INIT_TIMEOUT_MS = 8000;
+
+/** Rejects instead of hanging forever if the network stalls. */
+const withTimeout = <T,>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> =>
+  Promise.race([
+    Promise.resolve(promise),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out`)), ms)
+    ),
+  ]);
+
+const metadataName = (sbUser: SupabaseUser): string => {
+  const meta = sbUser.user_metadata ?? {};
+  return (
+    (typeof meta.full_name === 'string' && meta.full_name.trim()) ||
+    (typeof meta.name === 'string' && meta.name.trim()) ||
+    sbUser.email?.split('@')[0] ||
+    'User'
+  );
+};
+
+const metadataAvatar = (sbUser: SupabaseUser): string | undefined => {
+  const value = sbUser.user_metadata?.avatar_url;
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+};
+
+/**
+ * Resolves the authentication redirect URL environment-aware:
+ * 1. An explicit VITE_AUTH_REDIRECT_URL or VITE_SITE_URL environment variable if configured.
+ * 2. Dynamic browser origin via window.location.origin (e.g. http://localhost:3000 or production Netlify URL).
+ * 3. Fallback to default local URL.
+ */
+export const getAuthRedirectUrl = (): string => {
+  const envUrl = import.meta.env.VITE_AUTH_REDIRECT_URL || import.meta.env.VITE_SITE_URL;
+  if (envUrl) {
+    return envUrl.replace(/\/$/, '');
+  }
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin;
+  }
+  return 'http://localhost:3000';
+};
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const [user, setUser] = useState<User | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const userRef = React.useRef<User | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const userRef = React.useRef<User | null>(null);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
-    useEffect(() => {
-        userRef.current = user;
-    }, [user]);
+  /**
+   * Makes sure a `profiles` row exists for this account.
+   *
+   * The schema now has a trigger that does this, but a database created from an
+   * older copy of the SQL won't — and until this ran, Google sign-ins had no
+   * profile row at all, so "Save changes" in Profile updated zero rows and still
+   * reported success. `ignoreDuplicates` means an existing row is left alone, so
+   * a name the user edited is never overwritten on sign-in.
+   */
+  const ensureProfileRow = useCallback(async (sbUser: SupabaseUser) => {
+    const { error } = await supabase.from('profiles').upsert(
+      {
+        id: sbUser.id,
+        full_name: metadataName(sbUser),
+        username: sbUser.email ?? null,
+        avatar_url: metadataAvatar(sbUser) ?? null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id', ignoreDuplicates: true }
+    );
 
-    useEffect(() => {
-        let mounted = true;
+    if (error) console.warn('Could not ensure profile row:', error.message);
+  }, []);
 
-        // Safety timeout to prevent infinite loading (Increased to 8s)
-        const timeoutId = setTimeout(() => {
-            if (mounted) {
-                console.warn('Auth session check timed out, forcing app load.');
-                setIsLoading(false);
-            }
-        }, 8000);
-
-        async function initSession() {
-            try {
-                console.log('AuthContext: Initializing session...');
-                // 1. Get initial session
-                const { data: { session }, error } = await supabase.auth.getSession();
-
-                if (error) {
-                    console.error('AuthContext: Error getting session', error);
-                    throw error;
-                }
-
-                if (mounted) {
-                    if (session?.user) {
-                        console.log('AuthContext: Found existing session for', session.user.email);
-                        const domainUser = await mapSupabaseUserToDomainUser(session.user);
-                        if (mounted) setUser(domainUser);
-                    } else {
-                        console.log('AuthContext: No session found.');
-                        if (mounted) setUser(null);
-                    }
-                }
-            } catch (err) {
-                console.error('Session initialization failed:', err);
-                if (mounted) setUser(null);
-            } finally {
-                if (mounted) setIsLoading(false);
-            }
-        }
-
-        initSession();
-
-        // 2. Listen for auth changes
-        const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-            console.log(`AuthContext: Auth State Change: ${event}`, session?.user?.email);
-
-            if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') {
-                // Clean up ANY hash from the URL since we don't use hash routing
-                if (window.location.hash || window.location.href.endsWith('#')) {
-                    window.history.replaceState(null, '', window.location.pathname + window.location.search);
-                }
-
-                if (session?.user) {
-                    const domainUser = await mapSupabaseUserToDomainUser(session.user);
-                    if (mounted) {
-                        setUser(domainUser);
-                        setIsLoading(false);
-                    }
-                }
-            } else if (event === 'SIGNED_OUT') {
-                if (mounted) {
-                    setUser(null);
-                    setIsLoading(false);
-                }
-            }
-        });
-
-        return () => {
-            mounted = false;
-            clearTimeout(timeoutId);
-            subscription.unsubscribe();
-        };
-    }, []);
-
-    const mapSupabaseUserToDomainUser = async (sbUser: SupabaseUser): Promise<User> => {
-        // Try to fetch profile from 'profiles' table with a timeout
-        let data: any = null;
-        try {
-            // Create a promise for the DB fetch
-            const fetchPromise = supabase
-                .from('profiles')
-                .select('full_name, avatar_url, occupation')
-                .eq('id', sbUser.id)
-                .single();
-
-            // Create a timeout promise (2 seconds)
-            const timeoutPromise = new Promise((_, reject) =>
-                setTimeout(() => reject(new Error('Profile fetch timeout')), 2000)
-            );
-
-            // Race them
-            const { data: profileData, error } = await Promise.race([fetchPromise, timeoutPromise]) as any;
-
-            if (error) throw error;
-            data = profileData;
-        } catch (e: any) {
-            console.warn('Profile fetch failed/timed out, using metadata defaults:', e.message || e);
-        }
-
-        // Use cache (userRef) if data fetch failed but we have existing data for same user
-        const existingUser = userRef.current;
-        const shouldUseCache = existingUser && existingUser.id === sbUser.id;
-
-        // Fallback hierarchy: 1. DB Data, 2. Cache (to prevent flicker/loss), 3. Auth Metadata, 4. Defaults
-        const name = data?.full_name || (shouldUseCache ? existingUser.name : null) || sbUser.user_metadata?.full_name || sbUser.email?.split('@')[0] || 'User';
-        const avatar = data?.avatar_url || (shouldUseCache ? existingUser.avatar : null) || sbUser.user_metadata?.avatar_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=random`;
-        const occupation = data?.occupation || (shouldUseCache ? existingUser.occupation : null) || 'Member';
-
-        return {
-            id: sbUser.id,
-            name,
-            email: sbUser.email || '',
-            isAuthenticated: true,
-            avatar,
-            occupation
-        };
-    };
-
-    const signUp = async (email: string, password: string, name: string) => {
-        const { data, error } = await supabase.auth.signUp({
-            email,
-            password,
-            options: {
-                data: {
-                    full_name: name,
-                },
-            },
-        });
-        if (error) throw error;
-
-
-
-        // Manually insert into profiles to ensure data consistency
-        if (data.user) {
-            const { error: profileError } = await supabase
-                .from('profiles')
-                .insert([
-                    {
-                        id: data.user.id,
-                        full_name: name,
-                        username: email.split('@')[0],
-                        avatar_url: `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=random`,
-                        updated_at: new Date().toISOString(),
-                    }
-                ]);
-
-            if (profileError) {
-                console.error('Error creating profile:', profileError);
-                // Don't throw here, as auth user was created. Just log it.
-            }
-        }
-    };
-
-    const signInWithPassword = async (email: string, password: string) => {
-        const signInPromise = supabase.auth.signInWithPassword({
-            email,
-            password,
-        });
-
-        const timeoutPromise = new Promise<{ error: any }>((resolve) =>
-            setTimeout(() => resolve({ error: { message: 'Login timed out. Please check your connection.' } }), 8000)
+  /**
+   * Builds the app's `User` from the auth record plus the `profiles` row.
+   *
+   * The profiles row is authoritative when it loads: `avatar_url: null` means
+   * "the user removed their picture", so it must NOT fall through to the OAuth
+   * metadata avatar — that's what made avatar removal look broken. Cached values
+   * are only used when the fetch itself failed, to avoid a flash of defaults.
+   */
+  const mapSupabaseUserToDomainUser = useCallback(
+    async (sbUser: SupabaseUser): Promise<User> => {
+      let profile: { full_name: string | null; avatar_url: string | null; occupation: string | null } | null =
+        null;
+      let profileLoaded = false;
+      try {
+        const { data, error } = await withTimeout(
+          supabase
+            .from('profiles')
+            .select('full_name, avatar_url, occupation')
+            .eq('id', sbUser.id)
+            .maybeSingle(),
+          PROFILE_FETCH_TIMEOUT_MS,
+          'Profile fetch'
         );
 
-        const { error } = await Promise.race([signInPromise, timeoutPromise]) as any;
-
         if (error) throw error;
-    };
+        profile = data;
+        profileLoaded = true;
+      } catch (error) {
+        console.warn(
+          'Profile fetch failed, falling back to cached/metadata values:',
+          error instanceof Error ? error.message : error
+        );
+      }
 
-    const signInWithGoogle = async () => {
-        const { error } = await supabase.auth.signInWithOAuth({
-            provider: 'google',
-            options: {
-                scopes: 'https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/tasks',
-                redirectTo: window.location.origin
-            }
-        });
-        if (error) console.error('Error signing in with Google:', error.message);
-    }
+      const cached = userRef.current?.id === sbUser.id ? userRef.current : null;
 
-    const logout = async () => {
-        setUser(null); // Force local state clear immediately
+      if (profileLoaded && profile) {
+        return {
+          id: sbUser.id,
+          email: sbUser.email ?? '',
+          isAuthenticated: true,
+          name: profile.full_name?.trim() || metadataName(sbUser),
+          occupation: profile.occupation?.trim() || 'Member',
+          avatar: profile.avatar_url ?? undefined,
+        };
+      }
+
+      if (cached) return { ...cached, email: sbUser.email ?? cached.email };
+
+      return {
+        id: sbUser.id,
+        email: sbUser.email ?? '',
+        isAuthenticated: true,
+        name: metadataName(sbUser),
+        occupation: 'Member',
+        avatar: metadataAvatar(sbUser),
+      };
+    },
+    []
+  );
+
+  useEffect(() => {
+    let mounted = true;
+
+    // Never leave the app stuck on the splash spinner if the network hangs.
+    const timeoutId = setTimeout(() => {
+      if (mounted) {
+        console.warn('Auth session check timed out; loading the app anyway.');
         setIsLoading(false);
-        await supabase.auth.signOut();
+      }
+    }, SESSION_INIT_TIMEOUT_MS);
+
+    const adopt = async (sbUser: SupabaseUser) => {
+      await ensureProfileRow(sbUser);
+      const domainUser = await mapSupabaseUserToDomainUser(sbUser);
+      if (mounted) setUser(domainUser);
     };
 
-    const refreshProfile = async () => {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session?.user) {
-            const domainUser = await mapSupabaseUserToDomainUser(session.user);
-            setUser(domainUser);
+    (async () => {
+      try {
+        const {
+          data: { session },
+          error,
+        } = await supabase.auth.getSession();
+        if (error) throw error;
+
+        if (session?.user) await adopt(session.user);
+        else if (mounted) setUser(null);
+      } catch (error) {
+        console.error('Session initialization failed:', error);
+        if (mounted) setUser(null);
+      } finally {
+        if (mounted) setIsLoading(false);
+      }
+    })();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (event === 'SIGNED_OUT') {
+        if (mounted) {
+          setUser(null);
+          setIsLoading(false);
         }
-    };
+        return;
+      }
 
-    return (
-        <AuthContext.Provider value={{ user, signInWithPassword, signUp, logout, isLoading, signInWithGoogle, refreshProfile }}>
-            {children}
-        </AuthContext.Provider>
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') {
+        // OAuth redirects back with the tokens in the URL fragment; the client
+        // has already consumed them, so drop the hash rather than leaving
+        // access tokens sitting in the address bar and in history.
+        if (window.location.hash) {
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
+
+        if (session?.user) {
+          await adopt(session.user);
+          if (mounted) setIsLoading(false);
+        }
+      }
+    });
+
+    return () => {
+      mounted = false;
+      clearTimeout(timeoutId);
+      subscription.unsubscribe();
+    };
+  }, [ensureProfileRow, mapSupabaseUserToDomainUser]);
+
+  const signUp = async (email: string, password: string, name: string) => {
+    const redirectUrl = getAuthRedirectUrl();
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { full_name: name },
+        emailRedirectTo: redirectUrl,
+      },
+    });
+    if (error) throw error;
+
+    // The schema trigger normally creates this row; upsert-if-missing covers
+    // databases without the trigger without clobbering an existing row.
+    if (data.user) {
+      const { error: profileError } = await supabase.from('profiles').upsert(
+        {
+          id: data.user.id,
+          full_name: name,
+          username: email,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id', ignoreDuplicates: true }
+      );
+      // The account exists either way, so surface this without failing sign-up.
+      if (profileError) console.error('Error creating profile:', profileError.message);
+    }
+  };
+
+  const signInWithPassword = async (email: string, password: string) => {
+    const { error } = await withTimeout(
+      supabase.auth.signInWithPassword({ email, password }),
+      SESSION_INIT_TIMEOUT_MS,
+      'Sign in'
     );
+    if (error) throw error;
+  };
+
+  const signInWithGoogle = async () => {
+    const redirectUrl = getAuthRedirectUrl();
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        scopes: 'https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/tasks',
+        redirectTo: redirectUrl,
+      },
+    });
+    // Throw so the sign-in screen can show it, instead of appearing to hang.
+    if (error) throw error;
+  };
+
+  const logout = async () => {
+    setUser(null);
+    setIsLoading(false);
+    await supabase.auth.signOut();
+  };
+
+  const refreshProfile = async () => {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.user) return;
+    setUser(await mapSupabaseUserToDomainUser(session.user));
+  };
+
+  const setUserAvatar = useCallback((avatarUrl: string | undefined) => {
+    setUser((prev) => (prev ? { ...prev, avatar: avatarUrl } : prev));
+  }, []);
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        signInWithPassword,
+        signUp,
+        logout,
+        isLoading,
+        signInWithGoogle,
+        refreshProfile,
+        setUserAvatar,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
 };
 
 export const useAuth = () => {
-    const context = useContext(AuthContext);
-    if (context === undefined) {
-        throw new Error('useAuth must be used within an AuthProvider');
-    }
-    return context;
+  const context = useContext(AuthContext);
+  if (context === undefined) {
+    throw new Error('useAuth must be used within an AuthProvider');
+  }
+  return context;
 };

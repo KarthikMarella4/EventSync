@@ -1,109 +1,202 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
-import { Notification } from '../types';
+import type { Notification } from '../types';
 
 interface NotificationCenterProps {
-    isOpen: boolean;
-    onClose: () => void;
+  isOpen: boolean;
+  onClose: () => void;
+  /** Lets the owning screen refresh its unread badge after rows change. */
+  onChanged?: () => void;
 }
 
-export const NotificationCenter: React.FC<NotificationCenterProps> = ({ isOpen, onClose }) => {
-    const { user } = useAuth();
-    const [notifications, setNotifications] = useState<Notification[]>([]);
-    const [loading, setLoading] = useState(true);
+const ICONS: Record<Notification['type'], { icon: string; tint: string }> = {
+  reminder: { icon: 'alarm', tint: 'text-m-ink' },
+  invite: { icon: 'mail', tint: 'text-m-ink-2' },
+  update: { icon: 'sync', tint: 'text-m-ink-3' },
+  photo: { icon: 'photo_camera', tint: 'text-m-ink' },
+};
 
-    useEffect(() => {
-        if (user && isOpen) {
-            fetchNotifications();
-            // Mark all as read when opened (simplified logic for now)
-            markAllRead();
-        }
-    }, [user, isOpen]);
+const relativeTime = (iso: string): string => {
+  const diff = Date.now() - new Date(iso).getTime();
+  const mins = Math.round(diff / 60_000);
+  if (Number.isNaN(mins)) return '';
+  if (mins < 1) return 'now';
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.round(hours / 24)}d`;
+};
 
-    const fetchNotifications = async () => {
-        try {
-            const { data, error } = await supabase
-                .from('notifications')
-                .select('*')
-                .eq('user_id', user?.id)
-                .order('created_at', { ascending: false });
+export const NotificationCenter: React.FC<NotificationCenterProps> = ({
+  isOpen,
+  onClose,
+  onChanged,
+}) => {
+  const { user } = useAuth();
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-            if (data) {
-                const mapped: Notification[] = data.map((n: any) => ({
-                    id: n.id,
-                    userId: n.user_id,
-                    type: n.type,
-                    message: n.message,
-                    isRead: n.is_read,
-                    relatedId: n.related_id,
-                    createdAt: n.created_at
-                }));
-                setNotifications(mapped);
-            } else {
-                // Mock
-                setNotifications([
-                    { id: '1', userId: 'u1', type: 'reminder', message: 'Event "Summer Party" starts in 1 hour', isRead: false, createdAt: new Date().toISOString() },
-                    { id: '2', userId: 'u1', type: 'invite', message: 'Jane invited you to "Tech Meetup"', isRead: true, createdAt: new Date().toISOString() }
-                ]);
-            }
-        } catch (error) {
-            console.error(error);
-        } finally {
-            setLoading(false);
-        }
-    };
+  const fetchNotifications = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    setError(null);
 
-    const markAllRead = async () => {
-        // In real app, update DB
-        // await supabase.from('notifications').update({ is_read: true }).eq('user_id', user.id);
-    };
+    const { data, error: fetchError } = await supabase
+      .from('notifications')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(50);
 
-    if (!isOpen) return null;
+    if (fetchError) {
+      // An empty inbox and a failed request are different things; saying so beats
+      // inventing sample notifications, which is what this used to do.
+      setError(fetchError.message);
+      setNotifications([]);
+    } else {
+      setNotifications(
+        (data ?? []).map((n) => ({
+          id: n.id,
+          userId: n.user_id,
+          type: n.type,
+          message: n.message,
+          isRead: n.is_read,
+          relatedId: n.related_id ?? undefined,
+          createdAt: n.created_at,
+        }))
+      );
+    }
+    setLoading(false);
+  }, [user]);
 
-    return (
-        <>
-            {/* Backdrop */}
-            <div className="fixed inset-0 z-40 bg-transparent" onClick={onClose}></div>
+  const markAllRead = useCallback(async () => {
+    if (!user) return;
+    const { data, error: updateError } = await supabase
+      .from('notifications')
+      .update({ is_read: true })
+      .eq('user_id', user.id)
+      .eq('is_read', false)
+      .select('id');
 
-            {/* Dropdown */}
-            <div className="absolute top-16 right-5 z-50 w-80 bg-white rounded-3xl shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in slide-in-from-top-5 duration-200 origin-top-right">
-                <div className="p-4 border-b border-gray-50 flex items-center justify-between bg-gray-50/50">
-                    <h3 className="font-bold text-black">Notifications</h3>
-                    <button className="text-xs font-bold text-blue-600 hover:text-blue-700">Mark all read</button>
-                </div>
+    if (updateError) {
+      setError(updateError.message);
+      return;
+    }
+    if (data && data.length > 0) {
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      onChanged?.();
+    }
+  }, [user, onChanged]);
 
-                <div className="max-h-[60vh] overflow-y-auto">
-                    {loading ? (
-                        <div className="p-8 text-center text-gray-400 text-sm">Loading...</div>
-                    ) : notifications.length === 0 ? (
-                        <div className="p-8 text-center text-gray-400 text-sm flex flex-col items-center gap-2">
-                            <span className="material-symbols-outlined text-3xl opacity-50">notifications_off</span>
-                            No new notifications
-                        </div>
-                    ) : (
-                        <div className="divide-y divide-gray-50">
-                            {notifications.map(n => (
-                                <div key={n.id} className={`p-4 hover:bg-gray-50 transition-colors flex gap-3 ${!n.isRead ? 'bg-blue-50/30' : ''}`}>
-                                    <div className={`mt-1 size-2 rounded-full shrink-0 ${!n.isRead ? 'bg-red-500' : 'bg-transparent'}`}></div>
-                                    <div className="flex-1">
-                                        <div className="flex items-center gap-2 mb-1">
-                                            <span className={`material-symbols-outlined text-[18px] ${n.type === 'reminder' ? 'text-orange-500' :
-                                                n.type === 'invite' ? 'text-purple-500' : 'text-blue-500'
-                                                }`}>
-                                                {n.type === 'reminder' ? 'alarm' : n.type === 'invite' ? 'mail' : 'info'}
-                                            </span>
-                                            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">{n.type}</span>
-                                            <span className="text-[10px] text-gray-400 ml-auto">{new Date(n.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                                        </div>
-                                        <p className="text-sm text-gray-800 leading-snug">{n.message}</p>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
+  useEffect(() => {
+    if (isOpen && user) void fetchNotifications();
+  }, [isOpen, user, fetchNotifications]);
+
+  const clearAll = async () => {
+    if (!user || notifications.length === 0) return;
+    const { error: deleteError } = await supabase
+      .from('notifications')
+      .delete()
+      .eq('user_id', user.id);
+
+    if (deleteError) {
+      setError(deleteError.message);
+      return;
+    }
+    setNotifications([]);
+    onChanged?.();
+  };
+
+  if (!isOpen) return null;
+
+  const unread = notifications.filter((n) => !n.isRead).length;
+
+  return (
+    <>
+      <div className="fixed inset-0 z-40" onClick={onClose} aria-hidden="true" />
+
+      <div
+        role="dialog"
+        aria-label="Notifications"
+        className="material-thick animate-pop-in absolute right-0 top-[calc(100%+0.75rem)] z-50 w-[min(21rem,calc(100vw-2rem))] origin-top-right overflow-hidden rounded-3xl border border-hairline shadow-sheet"
+      >
+        <div className="hairline-b flex items-center justify-between px-4 py-3">
+          <h3 className="text-headline text-label">Notifications</h3>
+          <button
+            onClick={markAllRead}
+            disabled={unread === 0}
+            className="text-footnote font-semibold text-accent transition-opacity disabled:opacity-35"
+          >
+            Mark all read
+          </button>
+        </div>
+
+        <div className="max-h-[60vh] overflow-y-auto">
+          {loading ? (
+            <div className="flex flex-col gap-3 p-4">
+              <div className="skeleton h-11 rounded-xl" />
+              <div className="skeleton h-11 rounded-xl" />
             </div>
-        </>
-    );
+          ) : error ? (
+            <div className="flex flex-col items-center gap-2 p-8 text-center">
+              <span className="material-symbols-outlined text-[28px] text-accent-red">cloud_off</span>
+              <p className="text-footnote text-label-2">Couldn’t load notifications.</p>
+              <button onClick={fetchNotifications} className="btn btn-sm btn-tinted mt-1">
+                Try again
+              </button>
+            </div>
+          ) : notifications.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 p-9 text-center">
+              <span className="material-symbols-outlined text-[30px] text-label-3">
+                notifications_off
+              </span>
+              <p className="text-footnote text-label-2">You’re all caught up.</p>
+            </div>
+          ) : (
+            <div>
+              {notifications.map((n) => {
+                const { icon, tint } = ICONS[n.type] ?? ICONS.update;
+                return (
+                  <div
+                    key={n.id}
+                    className={`hairline-b flex gap-3 px-4 py-3 last:border-b-0 ${n.isRead ? '' : 'bg-accent/[0.07]'
+                      }`}
+                  >
+                    <span
+                      className={`material-symbols-outlined mt-0.5 shrink-0 text-[19px] ${tint}`}
+                      aria-hidden="true"
+                    >
+                      {icon}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-footnote leading-snug text-label">{n.message}</p>
+                      <p className="mt-1 text-caption2 uppercase tracking-wider text-label-3">
+                        {n.type} · {relativeTime(n.createdAt)}
+                      </p>
+                    </div>
+                    {!n.isRead && (
+                      <span className="mt-1.5 size-2 shrink-0 rounded-full bg-accent" aria-label="Unread" />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {notifications.length > 0 && (
+          <div className="hairline-t px-4 py-2.5">
+            <button
+              onClick={clearAll}
+              className="text-footnote font-semibold text-accent-red transition-opacity active:opacity-60"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
 };

@@ -1,0 +1,23 @@
+name: Keep Supabase Awake
+
+on:
+  schedule:
+    # Runs every 3 days at 08:00 UTC (prevents 7-day Supabase Free Tier pause)
+    - cron: '0 8 */3 * *'
+  # Lets you trigger a test ping manually from the GitHub Actions tab
+  workflow_dispatch:
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST API
+        run: |
+          if [ -z "${{ secrets.SUPABASE_URL }}" ] || [ -z "${{ secrets.SUPABASE_ANON_KEY }}" ]; then
+            echo "Missing SUPABASE_URL or SUPABASE_ANON_KEY repository secrets."
+            exit 1
+          fi
+          curl -sfS -o /dev/null -w "Supabase keep-alive status: %{http_code}\n" \
+            "${{ secrets.SUPABASE_URL }}/rest/v1/events?select=id&limit=1" \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}"

@@ -1,5 +1,12 @@
+/**
+ * Domain types — the camelCase shapes the UI works with.
+ *
+ * These are deliberately *not* the database row types: those live in
+ * `src/types/supabase.ts` and mirror the SQL schema's snake_case columns. The
+ * mapping between the two happens at the fetch boundary in each screen.
+ */
 
-export type Screen = 'home' | 'dashboard' | 'create' | 'gallery' | 'profile' | 'explore';
+export type Screen = 'home' | 'dashboard' | 'create' | 'gallery' | 'profile';
 
 export interface User {
   id: string;
@@ -13,15 +20,15 @@ export interface User {
 export interface Event {
   id: string;
   title: string;
+  description?: string;
+  /** `YYYY-MM-DD`, local wall-clock. Use `src/lib/date.ts` to read it. */
   date: string;
+  /** `HH:MM`, 24-hour. */
   time: string;
   location: string;
+  /** Empty string when the event has no image; screens render a fallback. */
   imageUrl: string;
   category: string;
-  distance?: string;
-  attendeesCount?: number;
-  attendeesAvatars?: string[];
-  status?: 'going' | 'waitlist' | 'invited' | 'hosted';
   creatorId?: string;
   googleCalendarEventId?: string;
 }
@@ -29,13 +36,9 @@ export interface Event {
 export interface Photo {
   id: string;
   url: string;
-  user: {
-    handle: string;
-    avatar?: string;
-    initials?: string;
-    color?: string;
-  };
-  isFavorite?: boolean;
+  eventId: string;
+  eventTitle?: string;
+  createdAt: string;
 }
 
 export interface Task {
@@ -43,9 +46,11 @@ export interface Task {
   userId: string;
   title: string;
   description?: string;
-  dueDate?: string; // ISO string
+  /** ISO timestamp. */
+  dueDate?: string;
   isCompleted: boolean;
-  reminderTime?: string; // ISO string
+  /** ISO timestamp. */
+  reminderTime?: string;
   createdAt: string;
   googleTaskId?: string;
   googleCalendarEventId?: string;

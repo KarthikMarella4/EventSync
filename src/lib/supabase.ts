@@ -1,22 +1,25 @@
-
 import { createClient } from '@supabase/supabase-js';
-import { Database } from '../types/supabase'; // We'll generate this later or define a loose type
+import type { Database } from '../types/supabase';
 
-// These will be populated by the user in .env.local
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-if (!supabaseUrl || !supabaseAnonKey) {
-    console.warn('Missing Supabase URL or Anon Key. Check .env.local');
+/**
+ * True when both env vars are present. Screens can use this to show a real
+ * "not configured" message instead of failing with an opaque network error.
+ */
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
+if (!isSupabaseConfigured) {
+  console.warn(
+    'Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY. Copy .env.example to .env and fill them in.'
+  );
 }
 
-export const supabase = createClient(
-    supabaseUrl || '',
-    supabaseAnonKey || '',
-    {
-        auth: {
-            persistSession: true,
-            autoRefreshToken: true,
-        }
-    }
-);
+export const supabase = createClient<Database>(supabaseUrl ?? '', supabaseAnonKey ?? '', {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true,
+  },
+});

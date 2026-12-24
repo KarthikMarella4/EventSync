@@ -31,10 +31,10 @@
 /* ===== Theme Tokens ==================================================== */
 [data-theme="light"] {
   color-scheme: light;
-  --m-base: #F7F5EE;
+  --m-base: #F4F5F7;
   --m-surface: #FFFFFF;
-  --m-surface-2: #EFECE2;
-  --m-surface-3: #E5E0D2;
+  --m-surface-2: #EBEEF2;
+  --m-surface-3: #DFE4EA;
   --m-border: #111111;
   --m-border-strong: #111111;
 
@@ -55,14 +55,14 @@
   --m-shadow-sheet: 6px 6px 0 #111111;
 
   --m-backdrop: rgba(17, 17, 17, 0.55);
-  --m-ring-track: #E5E0D2;
+  --m-ring-track: #E4E4E7;
 
   --color-label: #111111;
   --color-label-2: #2E2E2B;
   --color-label-3: #5A5851;
   --color-hairline: #111111;
   --color-separator: #111111;
-  --color-fill-2: #EFECE2;
+  --color-fill-2: #F4F4F5;
   --color-accent: #2563EB;
   --color-accent-red: #FF3B30;
   --color-accent-yellow: #FFD60A;
@@ -146,7 +146,17 @@
   ::-webkit-scrollbar { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: rgba(17, 17, 17, 0.35); border-radius: 999px; }
-  .material-symbols-outlined { font-variation-settings: "FILL" 0, "wght" 600, "GRAD" 0, "opsz" 24; line-height: 1; user-select: none; }
+  .material-symbols-outlined {
+    font-variation-settings: "FILL" 0, "wght" 600, "GRAD" 0, "opsz" 24;
+    line-height: 1;
+    user-select: none;
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    overflow: hidden;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
 }
 
 @layer components {
@@ -170,9 +180,13 @@
     background-color: var(--m-surface);
     border: 2px solid var(--m-border);
     box-shadow: var(--m-shadow-card);
-    transition: transform 0.12s ease, box-shadow 0.12s ease;
   }
-  .m-card-interactive:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 var(--m-shadow-color); }
+  @media (hover: hover) {
+    .m-card-interactive {
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+    .m-card-interactive:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 var(--m-shadow-color); }
+  }
   .m-card-interactive:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--m-shadow-color); }
   .m-card-subtle { background-color: var(--m-surface-2); border: 2px solid var(--m-border); }
   .m-header { background-color: var(--m-surface); border-bottom: 2px solid var(--m-border); }

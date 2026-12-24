@@ -24,12 +24,6 @@ interface HomeScreenProps {
   onSyncPhotos?: (eventId: string) => void;
 }
 
-const getPassCode = (id: string) => {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) % 9000;
-  return `#ES-${1000 + Math.abs(hash)}`;
-};
-
 const getDateParts = (dateStr: string) => {
   const parts = dateStr.split('-').map(Number);
   const d = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : new Date(dateStr);
@@ -344,11 +338,16 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
     };
     window.addEventListener('focus', handleVisibilityOrFocus);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    const handleEventsUpdated = () => {
+      void fetchEvents(false);
+    };
+    window.addEventListener('eventsync:events-updated', handleEventsUpdated);
 
     return () => {
       supabase.removeChannel(channel);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('eventsync:events-updated', handleEventsUpdated);
     };
   }, [user]);
 
@@ -457,7 +456,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
 
   const fetchEvents = async (shouldSync = true) => {
     if (!user?.id) return [];
-    const { data, error } = await supabase
+    const { data: ownData, error } = await supabase
       .from('events')
       .select('*')
       .eq('creator_id', user.id)
@@ -466,13 +465,36 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
       console.error('Error fetching events:', error);
       return [];
     }
-    const mappedEvents = (data || []).map(mapEventRow);
-    setAllEvents(mappedEvents);
-    if (eventsCacheKey) writeCachedList(eventsCacheKey, mappedEvents);
-    if (shouldSync) {
-      syncGoogleEvents(mappedEvents);
+    const ownEvents = (ownData || []).map(mapEventRow);
+
+    // Also include events the user joined via an invite link
+    let joinedEvents: Event[] = [];
+    try {
+      const { data: memberships } = await supabase
+        .from('event_participants')
+        .select('event_id')
+        .eq('user_id', user.id);
+      const joinedIds = (memberships || []).map((m) => m.event_id).filter(Boolean);
+      const ownIdSet = new Set(ownEvents.map((e) => e.id));
+      const missingIds = joinedIds.filter((id) => !ownIdSet.has(id));
+      if (missingIds.length > 0) {
+        const { data: joinedData } = await supabase
+          .from('events')
+          .select('*')
+          .in('id', missingIds);
+        joinedEvents = (joinedData || []).map(mapEventRow);
+      }
+    } catch {
+      // Safe fallback if event_participants SQL migration hasn't been run yet
     }
-    return mappedEvents;
+
+    const mergedEvents = [...ownEvents, ...joinedEvents];
+    setAllEvents(mergedEvents);
+    if (eventsCacheKey) writeCachedList(eventsCacheKey, mergedEvents);
+    if (shouldSync) {
+      syncGoogleEvents(ownEvents);
+    }
+    return mergedEvents;
   };
 
   const syncAllWithGoogle = async () => {
@@ -1086,8 +1108,9 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
               className={
                 showAllFeatured
                   ? 'grid grid-cols-1 sm:grid-cols-2 gap-4'
-                  : 'flex overflow-x-auto hide-scrollbar gap-4 pb-2 pr-2 snap-x snap-mandatory'
+                  : 'flex overflow-x-auto hide-scrollbar gap-4 pb-2 pr-2 snap-x snap-mandatory overscroll-x-contain'
               }
+              style={showAllFeatured ? undefined : { WebkitOverflowScrolling: 'touch' }}
             >
               {featuredEvents.map((event, idx) => {
                 const dp = getDateParts(event.date);
@@ -1106,14 +1129,19 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
                 return (
                   <div
                     key={event.id}
-                    className={`m-card m-card-interactive snap-start shrink-0 rounded-2xl overflow-hidden flex flex-col h-[270px] ${showAllFeatured ? 'w-full' : 'w-[88%] sm:w-[360px]'
+                    className={`m-card m-card-interactive snap-start shrink-0 rounded-2xl overflow-hidden flex flex-col h-[270px] will-change-transform ${showAllFeatured ? 'w-full' : 'w-[88%] sm:w-[360px]'
                       }`}
+                    style={{ transform: 'translateZ(0)' }}
                   >
-                    {/* Full-Image Ticket Face */}
-                    <div className="relative flex-1 min-h-0 flex flex-col justify-between p-3.5 overflow-hidden">
-                      <div
-                        className="absolute inset-0 bg-cover bg-center"
-                        style={{ backgroundImage: `url("${event.imageUrl}")` }}
+                    {/* Full-Image Ticket Face (real <img> pre-decodes off-screen cards for smooth swipe) */}
+                    <div className="relative flex-1 min-h-0 flex flex-col justify-between p-3.5 overflow-hidden bg-black">
+                      <img
+                        src={event.imageUrl}
+                        alt={event.title}
+                        loading="eager"
+                        decoding="async"
+                        fetchPriority={idx === 0 ? 'high' : 'auto'}
+                        className="absolute inset-0 w-full h-full object-cover"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/45" />
 
@@ -1128,9 +1156,6 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="hidden sm:inline-block font-mono text-[10px] font-bold text-white bg-black/55 border border-white/25 rounded-md px-2 py-0.5 tracking-wider">
-                            {getPassCode(event.id)}
-                          </span>
                           <ReminderButton eventId={event.id} googleEventId={event.googleCalendarEventId} className="scale-90" />
                         </div>
                       </div>
@@ -1156,15 +1181,10 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
 
                     {/* Perforation Divider + Bottom Barcode Stub */}
                     <div className="ticket-perf shrink-0 px-4 py-2.5 flex items-center justify-between gap-2.5 bg-m-surface">
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <div className="barcode-h h-7 w-20 sm:w-28 shrink-0 rounded-[1px] opacity-90" />
-                        <span className="sm:hidden font-mono text-[10px] font-black text-m-ink-3 tracking-wider shrink-0">
-                          {getPassCode(event.id)}
-                        </span>
-                      </div>
+                      <div className="barcode-h h-7 w-24 sm:w-28 shrink-0 rounded-[1px] opacity-90" />
                       <button
                         onClick={() => (onSyncPhotos ? onSyncPhotos(event.id) : onNavigate('gallery'))}
-                        className="bg-neo-cobalt border-2 border-[#111111] shadow-[2px_2px_0_#111111] hover:translate-x-[-1px] hover:translate-y-[-1px] hover:shadow-[3px_3px_0_#111111] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shrink-0"
+                        className="bg-neo-cobalt border-2 border-[#111111] shadow-[2px_2px_0_#111111] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-transform rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shrink-0"
                       >
                         <span>Sync Photos</span>
                         <span className="material-symbols-outlined text-[14px]">arrow_forward</span>

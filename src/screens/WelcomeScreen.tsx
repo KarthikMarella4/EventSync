@@ -23,20 +23,20 @@ const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onGoToLogin, onGoToSignUp
       data-theme="light"
       className="min-h-[100dvh] w-full flex flex-col text-[#111111] overflow-x-clip antialiased"
       style={{
-        backgroundColor: '#F7F5EE',
+        backgroundColor: '#F4F5F7',
         backgroundImage: 'radial-gradient(rgba(17,17,17,0.08) 1.25px, transparent 1.25px)',
         backgroundSize: '20px 20px',
       }}
     >
       {/* ===== NAVBAR ===== */}
-      <header className="w-full sticky top-0 z-50 bg-[#F7F5EE]/95 backdrop-blur-sm border-b-2 border-[#111111]">
+      <header className="w-full sticky top-0 z-50 bg-[#F4F5F7]/95 backdrop-blur-sm border-b-2 border-[#111111]">
         <div className="max-w-6xl mx-auto px-3.5 sm:px-6 h-16 sm:h-[72px] flex items-center justify-between gap-4">
           {/* Brand */}
           <div className="flex items-center gap-2 min-w-0 shrink">
             <img
               src="/pwa-192x192.png"
               alt="EventSync"
-              className="size-8 sm:size-10 rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] bg-[#F7F5EE] shrink-0"
+              className="size-8 sm:size-10 rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] bg-[#FFFFFF] shrink-0"
             />
             <span className="text-[15px] sm:text-xl font-black uppercase tracking-tight text-[#111111] truncate">
               EventSync
@@ -48,7 +48,7 @@ const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onGoToLogin, onGoToSignUp
             <button
               type="button"
               onClick={onGoToLogin}
-              className="h-9 sm:h-10 px-3 sm:px-5 bg-white text-[#111111] text-[11px] sm:text-xs font-black uppercase tracking-wider rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] hover:bg-[#EFECE2] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all whitespace-nowrap"
+              className="h-9 sm:h-10 px-3 sm:px-5 bg-white text-[#111111] text-[11px] sm:text-xs font-black uppercase tracking-wider rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] hover:bg-[#F4F4F5] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all whitespace-nowrap"
             >
               Log in
             </button>
@@ -100,7 +100,7 @@ const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onGoToLogin, onGoToSignUp
               <button
                 type="button"
                 onClick={onGoToLogin}
-                className="h-13 sm:h-14 px-7 bg-white text-[#111111] rounded-2xl border-2 border-[#111111] shadow-[4px_4px_0_#111111] hover:bg-[#EFECE2] hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[5px_5px_0_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all flex items-center justify-center text-sm font-black uppercase tracking-widest"
+                className="h-13 sm:h-14 px-7 bg-white text-[#111111] rounded-2xl border-2 border-[#111111] shadow-[4px_4px_0_#111111] hover:bg-[#F4F4F5] hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[5px_5px_0_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all flex items-center justify-center text-sm font-black uppercase tracking-widest"
               >
                 I have an account
               </button>
@@ -116,9 +116,6 @@ const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onGoToLogin, onGoToSignUp
                   <div className="flex items-center justify-between gap-2 mb-4">
                     <span className="px-2.5 py-0.5 rounded-lg bg-[#FF5C39] text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] text-[10px] font-black uppercase tracking-wider">
                       FEATURED PASS
-                    </span>
-                    <span className="font-mono text-[11px] font-bold text-[#5A5851] tracking-wider">
-                      #ES-8249
                     </span>
                   </div>
 
@@ -144,7 +141,7 @@ const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onGoToLogin, onGoToSignUp
                 </div>
 
                 {/* Perforated Divider + Barcode */}
-                <div className="ticket-perf px-5 py-3.5 bg-[#EFECE2] flex items-center justify-between gap-3">
+                <div className="ticket-perf px-5 py-3.5 bg-[#F4F4F5] flex items-center justify-between gap-3">
                   <div className="barcode-h h-7 flex-1 max-w-[130px] opacity-85" />
                   <span className="px-3 py-1.5 rounded-xl bg-[#2563EB] text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] text-[10px] font-black uppercase tracking-wider">
                     Ready →
@@ -218,7 +215,7 @@ const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onGoToLogin, onGoToSignUp
             <img
               src="/pwa-192x192.png"
               alt="EventSync"
-              className="size-7 rounded-lg border-2 border-[#111111] bg-[#F7F5EE]"
+              className="size-7 rounded-lg border-2 border-[#111111] bg-[#FFFFFF]"
             />
             <span className="text-sm font-black uppercase tracking-tight text-[#111111]">
               EventSync

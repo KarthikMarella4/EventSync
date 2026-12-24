@@ -22,12 +22,6 @@ const formatDateLabel = (dateStr?: string) => {
   return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 };
 
-const getPassCode = (id: string) => {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) % 9000;
-  return `#ES-${1000 + Math.abs(hash)}`;
-};
-
 export const InvitesModal: React.FC<InvitesModalProps> = ({ events, onClose }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<'upcoming' | 'all'>('upcoming');
@@ -63,14 +57,15 @@ export const InvitesModal: React.FC<InvitesModalProps> = ({ events, onClose }) =
       .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   }, [events, filter, searchQuery, todayKey]);
 
+  const getInviteUrl = (eventId: string) => `${window.location.origin}/?invite=${eventId}`;
+
   const buildInviteText = (event: Event) => {
     const lines = [
       `You're invited to ${event.title}!`,
       `Date: ${formatDateLabel(event.date)}${event.time ? ` at ${formatTime(event.time)}` : ''}`,
       event.location ? `Venue: ${event.location}` : null,
-      `Pass Code: ${getPassCode(event.id)}`,
       '',
-      `Open EventSync: ${window.location.origin}`,
+      `Join Event: ${getInviteUrl(event.id)}`,
     ].filter(Boolean);
     return lines.join('\n');
   };
@@ -93,7 +88,7 @@ export const InvitesModal: React.FC<InvitesModalProps> = ({ events, onClose }) =
         await navigator.share({
           title: `Invite: ${event.title}`,
           text,
-          url: window.location.origin,
+          url: getInviteUrl(event.id),
         });
       } else {
         await handleCopyInvite(event);
@@ -221,9 +216,6 @@ export const InvitesModal: React.FC<InvitesModalProps> = ({ events, onClose }) =
                       <div className="flex items-center gap-1.5 mb-1">
                         <span className={`${badgeCls} px-2 py-0.5 rounded-md border border-[#111111] text-[9px] font-black uppercase tracking-wider`}>
                           {event.category || 'EVENT'}
-                        </span>
-                        <span className="font-mono text-[10px] font-bold text-m-ink-3">
-                          {getPassCode(event.id)}
                         </span>
                       </div>
                       <h3 className="text-sm font-black uppercase tracking-tight text-m-ink truncate">

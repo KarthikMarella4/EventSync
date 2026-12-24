@@ -54,6 +54,7 @@ const GalleryScreen: React.FC = () => {
           photo_url,
           created_at,
           user_id,
+          folder_name,
           events (title),
           profiles:user_id (full_name, avatar_url, username)
         `)
@@ -63,7 +64,7 @@ const GalleryScreen: React.FC = () => {
         const mapped = data.map((p: any) => ({
           id: p.id,
           url: p.photo_url,
-          title: p.events?.title || 'Unknown Event',
+          title: p.folder_name || p.events?.title || 'Memories',
           type: 'Upload',
           userId: p.user_id,
           createdAt: new Date(p.created_at).getTime(),
@@ -242,26 +243,25 @@ const GalleryScreen: React.FC = () => {
         </header>
 
         <section className="px-4 pt-4 pb-2">
-          <div className="flex items-center justify-between gap-2">
+          {openFolder ? (
+            <button
+              type="button"
+              onClick={() => setOpenFolder(null)}
+              className="m-btn-secondary px-3.5 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider inline-flex items-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-[16px]">arrow_back</span>
+              Back to Folders
+            </button>
+          ) : (
             <div className="flex gap-2">
-              <button onClick={() => { setActiveTab('Recent'); setOpenFolder(null); }} className={`m-chip ${activeTab === 'Recent' ? 'm-chip-active' : ''}`}>
+              <button onClick={() => setActiveTab('Recent')} className={`m-chip ${activeTab === 'Recent' ? 'm-chip-active' : ''}`}>
                 All Folders
               </button>
-              <button onClick={() => { setActiveTab('My Uploads'); setOpenFolder(null); }} className={`m-chip ${activeTab === 'My Uploads' ? 'm-chip-active' : ''}`}>
+              <button onClick={() => setActiveTab('My Uploads')} className={`m-chip ${activeTab === 'My Uploads' ? 'm-chip-active' : ''}`}>
                 My Uploads
               </button>
             </div>
-            {openFolder && (
-              <button
-                type="button"
-                onClick={() => setOpenFolder(null)}
-                className="m-btn-secondary px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider flex items-center gap-1 shrink-0"
-              >
-                <span className="material-symbols-outlined text-[15px]">arrow_back</span>
-                Folders
-              </button>
-            )}
-          </div>
+          )}
         </section>
 
         <div className="flex-1 px-4 pb-10 mt-3 space-y-5">
@@ -396,7 +396,7 @@ const GalleryScreen: React.FC = () => {
                         {/* Folder Body */}
                         <div className="m-card m-card-interactive rounded-2xl rounded-tl-none overflow-hidden flex flex-col">
                           <div className="relative aspect-square w-full bg-m-surface-2 overflow-hidden">
-                            {previews.length === 1 ? (
+                            {previews.length === 1 && (
                               <img
                                 src={previews[0].url}
                                 alt={folderName}
@@ -404,8 +404,10 @@ const GalleryScreen: React.FC = () => {
                                 loading="lazy"
                                 decoding="async"
                               />
-                            ) : (
-                              <div className="grid grid-cols-2 grid-rows-2 gap-0.5 w-full h-full bg-[#111111]">
+                            )}
+
+                            {previews.length === 2 && (
+                              <div className="grid grid-cols-2 gap-0.5 w-full h-full bg-[#111111]">
                                 {previews.map((p) => (
                                   <img
                                     key={p.id}
@@ -416,13 +418,55 @@ const GalleryScreen: React.FC = () => {
                                     decoding="async"
                                   />
                                 ))}
-                                {previews.length === 2 && (
-                                  <>
-                                    <div className="bg-m-surface-2" />
-                                    <div className="bg-m-surface-2" />
-                                  </>
-                                )}
-                                {previews.length === 3 && <div className="bg-m-surface-2" />}
+                              </div>
+                            )}
+
+                            {previews.length === 3 && (
+                              <div className="grid grid-cols-2 grid-rows-2 gap-0.5 w-full h-full bg-[#111111]">
+                                <img
+                                  src={previews[0].url}
+                                  alt={folderName}
+                                  className="row-span-2 w-full h-full object-cover"
+                                  loading="lazy"
+                                  decoding="async"
+                                />
+                                <img
+                                  src={previews[1].url}
+                                  alt={folderName}
+                                  className="w-full h-full object-cover"
+                                  loading="lazy"
+                                  decoding="async"
+                                />
+                                <img
+                                  src={previews[2].url}
+                                  alt={folderName}
+                                  className="w-full h-full object-cover"
+                                  loading="lazy"
+                                  decoding="async"
+                                />
+                              </div>
+                            )}
+
+                            {previews.length >= 4 && (
+                              <div className="grid grid-cols-2 grid-rows-2 gap-0.5 w-full h-full bg-[#111111]">
+                                {previews.map((p, i) => (
+                                  <div key={p.id} className="relative w-full h-full overflow-hidden">
+                                    <img
+                                      src={p.url}
+                                      alt={folderName}
+                                      className="w-full h-full object-cover"
+                                      loading="lazy"
+                                      decoding="async"
+                                    />
+                                    {i === 3 && folderPhotos.length > 4 && (
+                                      <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
+                                        <span className="text-white text-sm font-black tracking-tight tabular-nums">
+                                          +{folderPhotos.length - 3}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
                               </div>
                             )}
                           </div>

@@ -80,7 +80,7 @@ const LoginScreen: React.FC = () => {
       data-theme="light"
       className="min-h-[100dvh] w-full flex flex-col justify-between antialiased text-[#111111] relative overflow-x-clip"
       style={{
-        backgroundColor: '#F7F5EE',
+        backgroundColor: '#F4F5F7',
         backgroundImage: 'radial-gradient(rgba(17,17,17,0.08) 1.25px, transparent 1.25px)',
         backgroundSize: '20px 20px',
       }}
@@ -107,14 +107,14 @@ const LoginScreen: React.FC = () => {
                   <img
                     src="/pwa-192x192.png"
                     alt="EventSync"
-                    className="size-12 rounded-2xl border-2 border-[#111111] shadow-[3px_3px_0_#111111] bg-[#F7F5EE] shrink-0"
+                    className="size-12 rounded-2xl border-2 border-[#111111] shadow-[3px_3px_0_#111111] bg-white shrink-0"
                   />
                   <div>
                     <span className="inline-block px-2 py-0.5 rounded-md bg-[#FF5C39] text-white border-2 border-[#111111] text-[10px] font-black uppercase tracking-wider">
                       {isLogin ? 'ACCESS PASS' : 'NEW MEMBER'}
                     </span>
                     <p className="font-mono text-[10px] font-bold text-[#5A5851] tracking-wider mt-1">
-                      EVENTSYNC · #ES-AUTH
+                      EVENTSYNC
                     </p>
                   </div>
                 </div>
@@ -130,7 +130,7 @@ const LoginScreen: React.FC = () => {
               </p>
 
               {/* Log In / Sign Up Segmented Toggle */}
-              <div className="grid grid-cols-2 gap-1.5 p-1 mt-5 rounded-xl bg-[#EFECE2] border-2 border-[#111111]">
+              <div className="grid grid-cols-2 gap-1.5 p-1 mt-5 rounded-xl bg-[#F4F4F5] border-2 border-[#111111]">
                 <button
                   type="button"
                   onClick={() => switchMode(true)}
@@ -174,7 +174,7 @@ const LoginScreen: React.FC = () => {
                     type="button"
                     onClick={handleGoogleLogin}
                     disabled={googleLoading}
-                    className="w-full h-12 bg-white text-[#111111] rounded-xl border-2 border-[#111111] shadow-[3px_3px_0_#111111] hover:bg-[#F7F5EE] hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[4px_4px_0_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all flex items-center justify-center gap-2.5 text-sm font-black disabled:opacity-65"
+                    className="w-full h-12 bg-white text-[#111111] rounded-xl border-2 border-[#111111] shadow-[3px_3px_0_#111111] hover:bg-white hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[4px_4px_0_#111111] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all flex items-center justify-center gap-2.5 text-sm font-black disabled:opacity-65"
                   >
                     {googleLoading ? (
                       <span className="size-4 border-2 border-[#111111]/30 border-t-[#111111] rounded-full animate-spin" />
@@ -219,7 +219,7 @@ const LoginScreen: React.FC = () => {
                           mail
                         </span>
                         <input
-                          className="w-full h-12 pl-10 pr-4 bg-[#F7F5EE] rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] focus:bg-white focus:shadow-[4px_4px_0_#111111] outline-none text-[#111111] text-[15px] sm:text-sm font-bold placeholder:text-[#8A867C] transition-all"
+                          className="w-full h-12 pl-10 pr-4 bg-white rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] focus:bg-white focus:shadow-[4px_4px_0_#111111] outline-none text-[#111111] text-[15px] sm:text-sm font-bold placeholder:text-[#8A867C] transition-all"
                           placeholder="you@example.com"
                           type="email"
                           autoComplete="email"
@@ -250,7 +250,7 @@ const LoginScreen: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => { setStep('initial'); setError(''); }}
-                      className="px-2.5 py-1 rounded-lg bg-[#EFECE2] border-2 border-[#111111] text-[10px] font-black uppercase tracking-wider hover:bg-[#D4F94E] shrink-0 transition-colors"
+                      className="px-2.5 py-1 rounded-lg bg-[#F4F4F5] border-2 border-[#111111] text-[10px] font-black uppercase tracking-wider hover:bg-[#D4F94E] shrink-0 transition-colors"
                     >
                       Change
                     </button>
@@ -266,7 +266,7 @@ const LoginScreen: React.FC = () => {
                           person
                         </span>
                         <input
-                          className="w-full h-12 pl-10 pr-4 bg-[#F7F5EE] rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] focus:bg-white focus:shadow-[4px_4px_0_#111111] outline-none text-[#111111] text-[15px] sm:text-sm font-bold placeholder:text-[#8A867C] transition-all"
+                          className="w-full h-12 pl-10 pr-4 bg-white rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] focus:bg-white focus:shadow-[4px_4px_0_#111111] outline-none text-[#111111] text-[15px] sm:text-sm font-bold placeholder:text-[#8A867C] transition-all"
                           placeholder="Your Name"
                           type="text"
                           autoComplete="name"
@@ -288,7 +288,7 @@ const LoginScreen: React.FC = () => {
                       </span>
                       <input
                         autoFocus
-                        className="w-full h-12 pl-10 pr-12 bg-[#F7F5EE] rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] focus:bg-white focus:shadow-[4px_4px_0_#111111] outline-none text-[#111111] text-[15px] sm:text-sm font-bold placeholder:text-[#8A867C] transition-all"
+                        className="w-full h-12 pl-10 pr-12 bg-white rounded-xl border-2 border-[#111111] shadow-[2px_2px_0_#111111] focus:bg-white focus:shadow-[4px_4px_0_#111111] outline-none text-[#111111] text-[15px] sm:text-sm font-bold placeholder:text-[#8A867C] transition-all"
                         placeholder={isLogin ? 'Enter password' : 'Min. 6 characters'}
                         type={showPassword ? 'text' : 'password'}
                         autoComplete={isLogin ? 'current-password' : 'new-password'}
@@ -301,7 +301,7 @@ const LoginScreen: React.FC = () => {
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
                         aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 size-8 rounded-lg flex items-center justify-center text-[#5A5851] hover:text-[#111111] hover:bg-[#EFECE2] transition-colors"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 size-8 rounded-lg flex items-center justify-center text-[#5A5851] hover:text-[#111111] hover:bg-[#F4F4F5] transition-colors"
                       >
                         <span className="material-symbols-outlined text-[19px]">
                           {showPassword ? 'visibility' : 'visibility_off'}
@@ -329,7 +329,7 @@ const LoginScreen: React.FC = () => {
             </div>
 
             {/* Bottom Barcode Strip */}
-            <div className="px-6 py-3 bg-[#EFECE2] border-t-2 border-[#111111] flex items-center justify-between gap-4">
+            <div className="px-6 py-3 bg-[#F4F4F5] border-t-2 border-[#111111] flex items-center justify-between gap-4">
               <div className="barcode-h h-5 flex-1 max-w-[130px] opacity-80" />
               <span className="text-[10px] font-black uppercase tracking-widest text-[#5A5851]">
                 Google Sync Ready

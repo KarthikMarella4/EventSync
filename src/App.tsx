@@ -11,15 +11,72 @@ import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { SmartPlusButton } from './components/SmartPlusButton';
 import { CreateTaskModal } from './screens/CreateTaskModal';
 import { GalleryUploadModal } from './screens/GalleryUploadModal';
+import { JoinEventModal } from './screens/JoinEventModal';
+
+const SCREEN_STORAGE_KEY = 'eventsync_current_screen';
+
+const readInitialScreen = (): Screen => {
+  try {
+    const saved = localStorage.getItem(SCREEN_STORAGE_KEY);
+    if (saved === 'home' || saved === 'dashboard' || saved === 'gallery' || saved === 'profile') {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'home';
+};
 
 const AppContent: React.FC = () => {
-  const [currentScreen, setCurrentScreen] = useState<Screen>('home');
+  const [currentScreen, setCurrentScreen] = useState<Screen>(() => readInitialScreen());
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SCREEN_STORAGE_KEY, currentScreen);
+    } catch {
+      // ignore storage errors
+    }
+  }, [currentScreen]);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showCreateTaskModal, setShowCreateTaskModal] = useState(false);
   const [targetDate, setTargetDate] = useState<string | null>(null);
   const [eventToEdit, setEventToEdit] = useState<any>(null);
   const [uploadEventId, setUploadEventId] = useState<string | null>(null);
+  const [inviteEventId, setInviteEventId] = useState<string | null>(null);
+
+  // Capture ?invite=<eventId> even before login so OAuth/sign-in doesn't lose the invite
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const invite = params.get('invite');
+    if (invite) {
+      try {
+        localStorage.setItem('eventsync_pending_invite', invite);
+      } catch {
+        // ignore storage errors
+      }
+      setInviteEventId(invite);
+      params.delete('invite');
+      const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+    } else {
+      try {
+        const stored = localStorage.getItem('eventsync_pending_invite');
+        if (stored) setInviteEventId(stored);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const clearPendingInvite = () => {
+    setInviteEventId(null);
+    try {
+      localStorage.removeItem('eventsync_pending_invite');
+    } catch {
+      // ignore
+    }
+  };
   const { user, isLoading } = useAuth();
   const { theme } = useTheme();
 
@@ -63,7 +120,7 @@ const AppContent: React.FC = () => {
   };
 
   const navTabClass = (active: boolean) =>
-    `flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full text-xs transition-all duration-150 ${active
+    `flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full text-xs transition-transform duration-100 ${active
       ? 'bg-m-primary text-m-primary-fg font-bold'
       : 'text-m-ink-3 hover:text-m-ink hover:bg-m-surface-2 font-medium'
     }`;
@@ -169,6 +226,18 @@ const AppContent: React.FC = () => {
           onUploadComplete={() => {
             setUploadEventId(null);
             setCurrentScreen('gallery');
+          }}
+        />
+      )}
+
+      {/* Event Invite Join Modal */}
+      {inviteEventId && (
+        <JoinEventModal
+          eventId={inviteEventId}
+          onClose={clearPendingInvite}
+          onJoined={() => {
+            window.dispatchEvent(new CustomEvent('eventsync:events-updated'));
+            setCurrentScreen('home');
           }}
         />
       )}

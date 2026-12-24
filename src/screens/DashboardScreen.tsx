@@ -18,6 +18,7 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ onEditEvent }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [eventToDelete, setEventToDelete] = useState<Event | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [showHosted, setShowHosted] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadingForEventId, setUploadingForEventId] = useState<string | null>(null);
@@ -347,10 +348,25 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ onEditEvent }) => {
 
                   {hostedEvents.length > 0 && (
                     <div className="space-y-2 mt-2">
-                      <h3 className="text-[11px] font-black uppercase tracking-widest text-m-ink-3 px-0.5">
-                        Hosted · Completed ({hostedEvents.length})
-                      </h3>
-                      {hostedEvents.map(event => (
+                      <button
+                        type="button"
+                        onClick={() => setShowHosted(prev => !prev)}
+                        aria-expanded={showHosted}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl m-card-subtle text-left cursor-pointer"
+                      >
+                        <span className="text-[11px] font-black uppercase tracking-widest text-m-ink-2">
+                          Hosted · Completed ({hostedEvents.length})
+                        </span>
+                        <span
+                          className={`material-symbols-outlined text-[19px] text-m-ink-3 transition-transform duration-150 ${
+                            showHosted ? 'rotate-180' : ''
+                          }`}
+                        >
+                          expand_more
+                        </span>
+                      </button>
+
+                      {showHosted && hostedEvents.map(event => (
                         <div key={event.id} className="m-card m-card-interactive rounded-2xl p-3.5 flex gap-3.5 items-center opacity-85">
                           <div className="flex-none w-14 flex flex-col items-center justify-center bg-m-surface-2 text-m-ink border-2 border-[#111111] rounded-xl py-2">
                             <span className="text-[10px] font-black uppercase tracking-wider opacity-75">

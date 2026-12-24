@@ -10,7 +10,7 @@ interface TicketUploadModalProps {
 export const TicketUploadModal: React.FC<TicketUploadModalProps> = ({ onClose, onUploadComplete }) => {
   const { user } = useAuth();
   const [title, setTitle] = useState('');
-  const [ticketType, setTicketType] = useState<string>('movie');
+  const [ticketType, setTicketType] = useState<string>('Movie');
   const [file, setFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
@@ -38,7 +38,7 @@ export const TicketUploadModal: React.FC<TicketUploadModalProps> = ({ onClose, o
     }
   };
 
-  const suggestions = ['movie', 'train', 'flight', 'concert', 'bus'];
+  const suggestions = ['Movie', 'Train', 'Flight', 'Concert', 'Bus'];
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pointer-events-none">
@@ -56,7 +56,7 @@ export const TicketUploadModal: React.FC<TicketUploadModalProps> = ({ onClose, o
             <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3 mb-2">Type</label>
             <div className="flex flex-wrap gap-1.5 mb-2.5">
               {suggestions.map(type => (
-                <button key={type} onClick={() => setTicketType(type)} className={`m-chip capitalize ${ticketType === type ? 'm-chip-active' : ''}`}>
+                <button key={type} type="button" onClick={() => setTicketType(type)} className={`m-chip ${ticketType.toLowerCase() === type.toLowerCase() ? 'm-chip-active' : ''}`}>
                   {type}
                 </button>
               ))}

@@ -7,8 +7,9 @@
  * - Handles notification clicks by focusing or opening EventSync.
  */
 
-const SHELL_CACHE = 'eventsync-shell-v10';
-const ASSET_CACHE = 'eventsync-assets-v10';
+const SHELL_CACHE = 'eventsync-shell-v14';
+const ASSET_CACHE = 'eventsync-assets-v14';
+const FONT_CACHE = 'eventsync-fonts-v1';
 const PRECACHE_URLS = [
   '/',
   '/manifest.webmanifest',
@@ -31,7 +32,7 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k !== SHELL_CACHE && k !== ASSET_CACHE)
+            .filter((k) => k !== SHELL_CACHE && k !== ASSET_CACHE && k !== FONT_CACHE)
             .map((k) => caches.delete(k))
         )
       )
@@ -44,7 +45,24 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Only handle same-origin requests; never intercept Supabase/Google APIs
+
+  // Cache-first for Google Fonts (Material Symbols & Inter) so icons load in 0ms on reopen
+  if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
+    event.respondWith(
+      caches.open(FONT_CACHE).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        const response = await fetch(request);
+        if (response && (response.ok || response.type === 'opaque')) {
+          cache.put(request, response.clone());
+        }
+        return response;
+      }).catch(() => caches.match(request).then((cached) => cached ?? Response.error()))
+    );
+    return;
+  }
+
+  // Only handle same-origin requests for everything else; never intercept Supabase/Google APIs
   if (url.origin !== self.location.origin) return;
   // Never cache local dev server requests
   if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') return;

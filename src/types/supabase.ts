@@ -63,9 +63,10 @@ export type EventRow = {
 export type EventPhotoRow = {
   id: string;
   created_at: string;
-  event_id: string;
+  event_id: string | null;
   user_id: string;
   photo_url: string;
+  folder_name?: string | null;
 };
 
 export type TaskRow = {
@@ -110,6 +111,13 @@ export type TicketRow = {
   file_url: string;
 };
 
+export type EventParticipantRow = {
+  id: string;
+  event_id: string;
+  user_id: string;
+  joined_at: string;
+};
+
 export type Database = {
   __InternalSupabase: {
     PostgrestVersion: '12';
@@ -118,10 +126,11 @@ export type Database = {
     Tables: {
       profiles: TableDef<ProfileRow, 'id'>;
       events: TableDef<EventRow, 'title' | 'creator_id'>;
-      event_photos: TableDef<EventPhotoRow, 'event_id' | 'user_id' | 'photo_url'>;
+      event_photos: TableDef<EventPhotoRow, 'user_id' | 'photo_url'>;
       tasks: TableDef<TaskRow, 'user_id' | 'title'>;
       notifications: TableDef<NotificationRow, 'user_id' | 'type' | 'message'>;
       tickets: TableDef<TicketRow, 'user_id' | 'type' | 'title' | 'file_url'>;
+      event_participants: TableDef<EventParticipantRow, 'event_id' | 'user_id'>;
     };
     Views: Record<never, never>;
     Functions: Record<never, never>;

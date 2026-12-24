@@ -12,7 +12,7 @@ interface CreateEventScreenProps {
 
 const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventCreated, initialEvent }) => {
   const { user } = useAuth();
-  const [activeCategory, setActiveCategory] = useState('Party');
+  const [activeCategory, setActiveCategory] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [coverImage, setCoverImage] = useState<string | null>(null);
@@ -42,7 +42,7 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
     if (initialEvent) {
       setTitle(initialEvent.title || '');
       setDescription(initialEvent.description || '');
-      setActiveCategory(initialEvent.category || 'Party');
+      setActiveCategory(initialEvent.category || '');
       setDate(initialEvent.date || '');
       setLocation(initialEvent.location || '');
       setCoverImage(initialEvent.imageUrl || initialEvent.image_url || null);
@@ -84,8 +84,8 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
 
   const publishEvent = async () => {
     if (!user) return alert('You must be logged in to create an event.');
-    if (!title || !description || !date || !time || !endTime || !location) {
-      return alert('Please fill in all fields (Title, Date, Start/End Time, Location, Description)');
+    if (!title || !description || !date || !time || !endTime || !location || !activeCategory.trim()) {
+      return alert('Please fill in all fields (Title, Date, Start/End Time, Location, Category, Description)');
     }
     const checkStart = new Date(`${date}T${time}`);
     const checkEnd = new Date(`${date}T${endTime}`);
@@ -353,14 +353,14 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
 
         <div className="space-y-2">
           <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">Category</label>
-          <input value={activeCategory} onChange={(e) => setActiveCategory(e.target.value)} className="m-input w-full h-10 px-4 rounded-xl text-sm font-medium outline-none" placeholder="Type your own or select below" type="text" />
           <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
             {categories.map(cat => (
-              <button key={cat} onClick={() => setActiveCategory(cat)} className={`m-chip ${activeCategory === cat ? 'm-chip-active' : ''}`}>
+              <button key={cat} type="button" onClick={() => setActiveCategory(cat)} className={`m-chip ${activeCategory === cat ? 'm-chip-active' : ''}`}>
                 {cat}
               </button>
             ))}
           </div>
+          <input value={activeCategory} onChange={(e) => setActiveCategory(e.target.value)} className="m-input w-full h-10 px-4 rounded-xl text-sm font-medium outline-none" placeholder="Or type custom category..." type="text" />
         </div>
 
         <div className="space-y-1.5">

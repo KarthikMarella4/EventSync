@@ -23,9 +23,14 @@ export interface Event {
   description?: string;
   /** `YYYY-MM-DD`, local wall-clock. Use `src/lib/date.ts` to read it. */
   date: string;
+  /** Optional `YYYY-MM-DD` end date for multi-day events. */
+  endDate?: string;
   /** `HH:MM`, 24-hour. */
   time: string;
+  venue?: string;
   location: string;
+  /** Optional Google Maps / map URL for the event location. */
+  mapLink?: string;
   /** Empty string when the event has no image; screens render a fallback. */
   imageUrl: string;
   category: string;

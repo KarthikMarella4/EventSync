@@ -63,7 +63,8 @@ export const InvitesModal: React.FC<InvitesModalProps> = ({ events, onClose }) =
     const lines = [
       `You're invited to ${event.title}!`,
       `Date: ${formatDateLabel(event.date)}${event.time ? ` at ${formatTime(event.time)}` : ''}`,
-      event.location ? `Venue: ${event.location}` : null,
+      event.venue ? `Venue: ${event.venue}` : null,
+      event.location ? `Location: ${event.location}` : null,
       '',
       `Join Event: ${getInviteUrl(event.id)}`,
     ].filter(Boolean);

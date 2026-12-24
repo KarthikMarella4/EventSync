@@ -16,9 +16,21 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ onClose, onTas
   const [description, setDescription] = useState('');
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
+  const [endTime, setEndTime] = useState('');
   const [timeHour, setTimeHour] = useState('12');
   const [timeMinute, setTimeMinute] = useState('00');
-  const [timeAmPm, setTimeAmPm] = useState('PM');
+  const [timeAmPm, setTimeAmPm] = useState<'AM' | 'PM'>('PM');
+  const [endTimeHour, setEndTimeHour] = useState('12');
+  const [endTimeMinute, setEndTimeMinute] = useState('30');
+  const [endTimeAmPm, setEndTimeAmPm] = useState<'AM' | 'PM'>('PM');
+
+  const to24Hour = (hourStr: string, minStr: string, period: 'AM' | 'PM') => {
+    let hourInt = parseInt(hourStr, 10);
+    if (period === 'PM' && hourInt < 12) hourInt += 12;
+    if (period === 'AM' && hourInt === 12) hourInt = 0;
+    const minPadded = minStr === '' || isNaN(parseInt(minStr, 10)) ? '00' : parseInt(minStr, 10).toString().padStart(2, '0');
+    return `${hourInt.toString().padStart(2, '0')}:${minPadded}`;
+  };
   const [reminderOffset, setReminderOffset] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('eventsync_default_reminder');
@@ -31,15 +43,16 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ onClose, onTas
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   React.useEffect(() => {
-    let hourInt = parseInt(timeHour, 10);
-    if (timeAmPm === 'PM' && hourInt < 12) hourInt += 12;
-    if (timeAmPm === 'AM' && hourInt === 12) hourInt = 0;
-    setTime(`${hourInt.toString().padStart(2, '0')}:${timeMinute}`);
+    setTime(to24Hour(timeHour, timeMinute, timeAmPm));
   }, [timeHour, timeMinute, timeAmPm]);
+
+  React.useEffect(() => {
+    setEndTime(to24Hour(endTimeHour, endTimeMinute, endTimeAmPm));
+  }, [endTimeHour, endTimeMinute, endTimeAmPm]);
 
   const handleSubmit = async () => {
     if (!user) return alert('You must be logged in to create a task.');
-    if (!title || !date || !time) return alert('Please fill in Title, Date and Time');
+    if (!title || !date || !time || !endTime) return alert('Please fill in Title, Date, Start and End Time');
 
     setIsSubmitting(true);
     try {
@@ -63,7 +76,10 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ onClose, onTas
             let googleCalendarEventId = null;
             try {
               const startDateTime = new Date(`${date}T${time}`);
-              const endDateTime = new Date(startDateTime.getTime() + 30 * 60 * 1000);
+              const endDateTime = new Date(`${date}T${endTime}`);
+              if (endDateTime.getTime() <= startDateTime.getTime()) {
+                endDateTime.setDate(endDateTime.getDate() + 1);
+              }
               const reminders = reminderOffset >= 0 ? { useDefault: false, overrides: [{ method: 'popup', minutes: reminderOffset }] } : undefined;
               const googleEventId = await createCalendarEvent({
                 title: `Task: ${title}`, description: description || '', location: '',
@@ -114,72 +130,145 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({ onClose, onTas
           <input autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Buy groceries" className="m-input w-full h-11 px-4 rounded-xl outline-none text-sm font-semibold" />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="space-y-3.5">
           <div className="space-y-1.5">
             <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">Due Date <span className="text-red-500">*</span></label>
             <input type="date" value={date} onChange={e => setDate(e.target.value)} className="m-input w-full h-11 px-4 rounded-xl outline-none text-sm font-semibold" />
           </div>
-          <div className="space-y-1.5">
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">
-              Time <span className="text-red-500">*</span>
-              <span className="text-m-ink font-black ml-1.5 tabular-nums">({timeHour}:{timeMinute.padStart(2, '0')} {timeAmPm})</span>
-            </label>
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1 flex-1 min-w-0">
-                <select
-                  aria-label="Hour"
-                  value={timeHour}
-                  onChange={(e) => setTimeHour(e.target.value)}
-                  className="m-input w-full h-11 px-2 rounded-xl text-sm font-black outline-none text-center tabular-nums cursor-pointer"
-                >
-                  {Array.from({ length: 12 }, (_, i) => i + 1).map(h => (
-                    <option key={h} value={h.toString()}>{h.toString().padStart(2, '0')}</option>
-                  ))}
-                </select>
-                <span className="font-black text-base text-m-ink shrink-0">:</span>
-                <input
-                  aria-label="Minute"
-                  type="number"
-                  min={0}
-                  max={59}
-                  value={timeMinute}
-                  onChange={(e) => {
-                    const val = parseInt(e.target.value, 10);
-                    if (isNaN(val)) setTimeMinute('');
-                    else if (val > 59) setTimeMinute('59');
-                    else if (val < 0) setTimeMinute('00');
-                    else setTimeMinute(val.toString());
-                  }}
-                  onBlur={() => {
-                    if (timeMinute === '' || isNaN(parseInt(timeMinute, 10))) setTimeMinute('00');
-                    else setTimeMinute(parseInt(timeMinute, 10).toString().padStart(2, '0'));
-                  }}
-                  placeholder="00"
-                  className="m-input w-full h-11 px-2 rounded-xl text-sm font-black outline-none text-center tabular-nums"
-                />
-              </div>
 
-              <div className="grid grid-cols-2 p-1 rounded-xl border-2 border-[#111111] bg-m-surface-2 shadow-[2px_2px_0_#111111] shrink-0 h-11">
-                {(['AM', 'PM'] as const).map(period => {
-                  const active = timeAmPm === period;
-                  return (
-                    <button
-                      key={period}
-                      type="button"
-                      onClick={() => setTimeAmPm(period)}
-                      aria-pressed={active}
-                      className={`px-2.5 rounded-lg text-xs font-black tracking-wider transition-all ${
-                        active
-                          ? period === 'AM'
-                            ? 'bg-neo-lime text-[#111111] border border-[#111111]'
-                            : 'bg-neo-cobalt text-white border border-[#111111]'
-                          : 'text-m-ink-3 hover:text-m-ink'
-                      }`}
-                    >
-                      {period}
-                    </button>
-                  );
-                })}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {/* Start Time */}
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">
+                Starts <span className="text-red-500">*</span>
+                <span className="text-m-ink font-black ml-1.5 tabular-nums">({timeHour}:{(timeMinute || '00').padStart(2, '0')} {timeAmPm})</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1 flex-1 min-w-0">
+                  <select
+                    aria-label="Start hour"
+                    value={timeHour}
+                    onChange={(e) => setTimeHour(e.target.value)}
+                    className="m-input w-full h-11 px-2 rounded-xl text-sm font-black outline-none text-center tabular-nums cursor-pointer"
+                  >
+                    {Array.from({ length: 12 }, (_, i) => i + 1).map(h => (
+                      <option key={h} value={h.toString()}>{h.toString().padStart(2, '0')}</option>
+                    ))}
+                  </select>
+                  <span className="font-black text-base text-m-ink shrink-0">:</span>
+                  <input
+                    aria-label="Start minute"
+                    type="number"
+                    min={0}
+                    max={59}
+                    value={timeMinute}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      if (isNaN(val)) setTimeMinute('');
+                      else if (val > 59) setTimeMinute('59');
+                      else if (val < 0) setTimeMinute('00');
+                      else setTimeMinute(val.toString());
+                    }}
+                    onBlur={() => {
+                      if (timeMinute === '' || isNaN(parseInt(timeMinute, 10))) setTimeMinute('00');
+                      else setTimeMinute(parseInt(timeMinute, 10).toString().padStart(2, '0'));
+                    }}
+                    placeholder="00"
+                    className="m-input w-full h-11 px-2 rounded-xl text-sm font-black outline-none text-center tabular-nums"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 p-1 rounded-xl border-2 border-[#111111] bg-m-surface-2 shadow-[2px_2px_0_#111111] shrink-0 h-11">
+                  {(['AM', 'PM'] as const).map(period => {
+                    const active = timeAmPm === period;
+                    return (
+                      <button
+                        key={period}
+                        type="button"
+                        onClick={() => setTimeAmPm(period)}
+                        aria-pressed={active}
+                        className={`px-2.5 rounded-lg text-xs font-black tracking-wider ${
+                          active
+                            ? period === 'AM'
+                              ? 'bg-neo-lime text-[#111111] border border-[#111111]'
+                              : 'bg-neo-cobalt text-white border border-[#111111]'
+                            : 'text-m-ink-3 hover:text-m-ink'
+                        }`}
+                      >
+                        {period}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* End Time */}
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">
+                Ends <span className="text-red-500">*</span>
+                <span className="text-m-ink font-black ml-1.5 tabular-nums">({endTimeHour}:{(endTimeMinute || '00').padStart(2, '0')} {endTimeAmPm})</span>
+                {time && endTime && endTime <= time && (
+                  <span className="ml-1.5 text-[10px] font-black text-[#2563EB]">+1 day</span>
+                )}
+              </label>
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1 flex-1 min-w-0">
+                  <select
+                    aria-label="End hour"
+                    value={endTimeHour}
+                    onChange={(e) => setEndTimeHour(e.target.value)}
+                    className="m-input w-full h-11 px-2 rounded-xl text-sm font-black outline-none text-center tabular-nums cursor-pointer"
+                  >
+                    {Array.from({ length: 12 }, (_, i) => i + 1).map(h => (
+                      <option key={h} value={h.toString()}>{h.toString().padStart(2, '0')}</option>
+                    ))}
+                  </select>
+                  <span className="font-black text-base text-m-ink shrink-0">:</span>
+                  <input
+                    aria-label="End minute"
+                    type="number"
+                    min={0}
+                    max={59}
+                    value={endTimeMinute}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      if (isNaN(val)) setEndTimeMinute('');
+                      else if (val > 59) setEndTimeMinute('59');
+                      else if (val < 0) setEndTimeMinute('00');
+                      else setEndTimeMinute(val.toString());
+                    }}
+                    onBlur={() => {
+                      if (endTimeMinute === '' || isNaN(parseInt(endTimeMinute, 10))) setEndTimeMinute('00');
+                      else setEndTimeMinute(parseInt(endTimeMinute, 10).toString().padStart(2, '0'));
+                    }}
+                    placeholder="00"
+                    className="m-input w-full h-11 px-2 rounded-xl text-sm font-black outline-none text-center tabular-nums"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 p-1 rounded-xl border-2 border-[#111111] bg-m-surface-2 shadow-[2px_2px_0_#111111] shrink-0 h-11">
+                  {(['AM', 'PM'] as const).map(period => {
+                    const active = endTimeAmPm === period;
+                    return (
+                      <button
+                        key={period}
+                        type="button"
+                        onClick={() => setEndTimeAmPm(period)}
+                        aria-pressed={active}
+                        className={`px-2.5 rounded-lg text-xs font-black tracking-wider ${
+                          active
+                            ? period === 'AM'
+                              ? 'bg-neo-lime text-[#111111] border border-[#111111]'
+                              : 'bg-neo-cobalt text-white border border-[#111111]'
+                            : 'text-m-ink-3 hover:text-m-ink'
+                        }`}
+                      >
+                        {period}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>

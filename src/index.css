@@ -160,6 +160,19 @@
 }
 
 @layer components {
+  .screen-pane-active {
+    display: block;
+    height: 100%;
+    contain: layout style;
+  }
+  .screen-pane-hidden {
+    content-visibility: hidden;
+    contain: strict;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
   .bg-m-base { background-color: var(--m-base); }
   .bg-m-surface { background-color: var(--m-surface); }
   .bg-m-surface-2 { background-color: var(--m-surface-2); }

@@ -311,6 +311,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const signInWithPassword = async (email: string, password: string) => {
+    try { localStorage.setItem('eventsync_current_screen', 'home'); } catch {}
     const { error } = await withTimeout(
       supabase.auth.signInWithPassword({ email, password }),
       SESSION_INIT_TIMEOUT_MS,
@@ -320,6 +321,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const signInWithGoogle = async () => {
+    try { localStorage.setItem('eventsync_current_screen', 'home'); } catch {}
     const redirectUrl = getAuthRedirectUrl();
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
@@ -333,6 +335,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
+    try { localStorage.removeItem('eventsync_current_screen'); } catch {}
     setUser(null);
     setIsLoading(false);
     await supabase.auth.signOut();

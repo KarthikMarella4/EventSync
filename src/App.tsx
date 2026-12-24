@@ -17,6 +17,13 @@ const SCREEN_STORAGE_KEY = 'eventsync_current_screen';
 
 const readInitialScreen = (): Screen => {
   try {
+    // Always land on Home after a fresh Google OAuth login redirect
+    const hash = window.location.hash || '';
+    const search = window.location.search || '';
+    if (hash.includes('access_token=') || search.includes('code=')) {
+      localStorage.setItem(SCREEN_STORAGE_KEY, 'home');
+      return 'home';
+    }
     const saved = localStorage.getItem(SCREEN_STORAGE_KEY);
     if (saved === 'home' || saved === 'dashboard' || saved === 'gallery' || saved === 'profile') {
       return saved;
@@ -119,8 +126,17 @@ const AppContent: React.FC = () => {
     setShowCreateModal(true);
   };
 
+  const navigateTo = (screen: Screen) => {
+    if (screen === currentScreen) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setCurrentScreen(screen);
+    window.scrollTo(0, 0);
+  };
+
   const navTabClass = (active: boolean) =>
-    `flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full text-xs transition-transform duration-100 ${active
+    `flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-full text-xs touch-manipulation ${active
       ? 'bg-m-primary text-m-primary-fg font-bold'
       : 'text-m-ink-3 hover:text-m-ink hover:bg-m-surface-2 font-medium'
     }`;
@@ -130,12 +146,12 @@ const AppContent: React.FC = () => {
       data-theme={theme}
       className="w-full min-h-screen relative overflow-x-hidden flex flex-col bg-m-base text-m-ink"
     >
-      {/* Main Content */}
+      {/* Main Content (content-visibility keeps hidden tabs cached for instant 1-frame switching) */}
       <div className="flex-1 w-full flex justify-center">
         <div className="w-full max-w-6xl min-h-screen">
-          <div style={{ display: currentScreen === 'home' ? 'block' : 'none' }} className="h-full">
+          <div className={currentScreen === 'home' ? 'screen-pane-active' : 'screen-pane-hidden'}>
             <HomeScreen
-              onNavigate={(s) => setCurrentScreen(s)}
+              onNavigate={navigateTo}
               initialSelectedDate={targetDate}
               onSyncPhotos={(eventId) => {
                 setUploadEventId(eventId);
@@ -143,13 +159,13 @@ const AppContent: React.FC = () => {
               }}
             />
           </div>
-          <div style={{ display: currentScreen === 'dashboard' ? 'block' : 'none' }} className="h-full">
+          <div className={currentScreen === 'dashboard' ? 'screen-pane-active' : 'screen-pane-hidden'}>
             <DashboardScreen onEditEvent={handleEditEvent} />
           </div>
-          <div style={{ display: currentScreen === 'gallery' ? 'block' : 'none' }} className="h-full">
+          <div className={currentScreen === 'gallery' ? 'screen-pane-active' : 'screen-pane-hidden'}>
             <GalleryScreen />
           </div>
-          <div style={{ display: currentScreen === 'profile' ? 'block' : 'none' }} className="h-full">
+          <div className={currentScreen === 'profile' ? 'screen-pane-active' : 'screen-pane-hidden'}>
             <ProfileScreen />
           </div>
         </div>
@@ -158,12 +174,12 @@ const AppContent: React.FC = () => {
       {/* Floating Bottom Dock (Safe-Area Aware) */}
       <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 pointer-events-auto w-[calc(100%-1.5rem)] sm:w-[calc(100%-2rem)] max-w-md">
         <nav className="m-dock rounded-full p-1.5 flex items-center justify-between gap-1">
-          <button onClick={() => setCurrentScreen('home')} className={navTabClass(currentScreen === 'home')}>
+          <button type="button" onClick={() => navigateTo('home')} className={navTabClass(currentScreen === 'home')}>
             <span className={`material-symbols-outlined text-[19px] leading-none ${currentScreen === 'home' ? 'icon-filled' : ''}`}>home</span>
             {currentScreen === 'home' && <span>Home</span>}
           </button>
 
-          <button onClick={() => setCurrentScreen('dashboard')} className={navTabClass(currentScreen === 'dashboard')}>
+          <button type="button" onClick={() => navigateTo('dashboard')} className={navTabClass(currentScreen === 'dashboard')}>
             <span className={`material-symbols-outlined text-[19px] leading-none ${currentScreen === 'dashboard' ? 'icon-filled' : ''}`}>calendar_month</span>
             {currentScreen === 'dashboard' && <span>Calendar</span>}
           </button>
@@ -176,12 +192,12 @@ const AppContent: React.FC = () => {
             />
           </div>
 
-          <button onClick={() => setCurrentScreen('gallery')} className={navTabClass(currentScreen === 'gallery')}>
+          <button type="button" onClick={() => navigateTo('gallery')} className={navTabClass(currentScreen === 'gallery')}>
             <span className={`material-symbols-outlined text-[19px] leading-none ${currentScreen === 'gallery' ? 'icon-filled' : ''}`}>photo_library</span>
             {currentScreen === 'gallery' && <span>Gallery</span>}
           </button>
 
-          <button onClick={() => setCurrentScreen('profile')} className={navTabClass(currentScreen === 'profile')}>
+          <button type="button" onClick={() => navigateTo('profile')} className={navTabClass(currentScreen === 'profile')}>
             <span className={`material-symbols-outlined text-[19px] leading-none ${currentScreen === 'profile' ? 'icon-filled' : ''}`}>person</span>
             {currentScreen === 'profile' && <span>Profile</span>}
           </button>

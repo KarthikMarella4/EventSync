@@ -3,31 +3,49 @@ export const createCalendarEvent = async (event: {
     title: string;
     description: string;
     location: string;
-    startTime: string; // ISO string
-    endTime: string; // ISO string
+    startTime?: string; // ISO string (timed events)
+    endTime?: string; // ISO string (timed events)
+    isAllDay?: boolean;
+    startDate?: string; // YYYY-MM-DD (all-day events)
+    endDate?: string; // YYYY-MM-DD inclusive (all-day events)
     reminders?: { useDefault: boolean; overrides?: { method: 'email' | 'popup', minutes: number }[] };
 }, providerToken: string) => {
     console.log('Creating calendar event with token:', providerToken ? 'Token exists' : 'Token missing');
+
+    let start: Record<string, string>;
+    let end: Record<string, string>;
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+    if (event.isAllDay && event.startDate) {
+        const endDateStr = event.endDate || event.startDate;
+        const [ey, em, ed] = endDateStr.split('-').map(Number);
+        const exclusiveEnd = new Date(ey, em - 1, ed + 1);
+        const exclusiveEndStr = `${exclusiveEnd.getFullYear()}-${String(exclusiveEnd.getMonth() + 1).padStart(2, '0')}-${String(exclusiveEnd.getDate()).padStart(2, '0')}`;
+        start = { date: event.startDate };
+        end = { date: exclusiveEndStr };
+    } else {
+        start = { dateTime: event.startTime || '', timeZone: tz };
+        end = { dateTime: event.endTime || '', timeZone: tz };
+    }
 
     const eventData = {
         summary: event.title,
         location: event.location,
         description: event.description,
-        start: {
-            dateTime: event.startTime,
-            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        },
-        end: {
-            dateTime: event.endTime,
-            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        },
+        start,
+        end,
         reminders: event.reminders || {
             useDefault: false,
-            overrides: [
-                { method: 'popup', minutes: 10 }, // 10 min before (Popup)
-                { method: 'popup', minutes: 30 }, // 30 min before (Popup)
-                { method: 'email', minutes: 60 * 24 } // 24 hours before (Email)
-            ]
+            overrides: event.isAllDay
+                ? [
+                    { method: 'popup', minutes: 60 * 9 }, // 9 hours before midnight (3 PM day before)
+                    { method: 'email', minutes: 60 * 24 } // 24 hours before (Email)
+                ]
+                : [
+                    { method: 'popup', minutes: 10 }, // 10 min before (Popup)
+                    { method: 'popup', minutes: 30 }, // 30 min before (Popup)
+                    { method: 'email', minutes: 60 * 24 } // 24 hours before (Email)
+                ]
         }
     };
 

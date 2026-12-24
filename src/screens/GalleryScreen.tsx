@@ -33,6 +33,128 @@ const GalleryScreen: React.FC = () => {
   const [confirmDeletePhoto, setConfirmDeletePhoto] = useState<any | null>(null);
   const [activeTab, setActiveTab] = useState('Recent');
   const [openFolder, setOpenFolder] = useState<string | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [downloading, setDownloading] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => {
+      setToastMsg((prev) => (prev === msg ? null : prev));
+    }, 3000);
+  };
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedIds([]);
+  };
+
+  const toggleSelectPhoto = (photoId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(photoId) ? prev.filter((id) => id !== photoId) : [...prev, photoId]
+    );
+  };
+
+  const downloadSinglePhoto = async (photo: any, index?: number) => {
+    const cleanTitle = (photo.title || 'eventsync-photo').replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase();
+    const ext = photo.url?.split('?')[0]?.split('.').pop()?.toLowerCase() || 'jpg';
+    const safeExt = ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext) ? ext : 'jpg';
+    const filename = `${cleanTitle}${index !== undefined ? `-${index + 1}` : ''}.${safeExt}`;
+
+    const response = await fetch(photo.url);
+    if (!response.ok) throw new Error('Could not fetch image');
+    const blob = await response.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+  };
+
+  const handleDownloadPhotos = async (targets: any[]) => {
+    if (targets.length === 0) return;
+    setDownloading(true);
+    let successCount = 0;
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        try {
+          await downloadSinglePhoto(targets[i], targets.length > 1 ? i : undefined);
+          successCount++;
+          // Small gap so mobile browsers don't swallow consecutive downloads
+          if (targets.length > 1 && i < targets.length - 1) {
+            await new Promise((r) => setTimeout(r, 250));
+          }
+        } catch {
+          window.open(targets[i].url, '_blank', 'noopener,noreferrer');
+        }
+      }
+      if (successCount > 0) {
+        showToast(
+          successCount === 1
+            ? 'Photo downloaded!'
+            : `Downloaded ${successCount} photos!`
+        );
+      }
+      if (selectMode) exitSelectMode();
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    const ownedSelected = photos.filter((p) => selectedIds.includes(p.id) && p.userId === user?.id);
+    setConfirmBulkDelete(false);
+    if (ownedSelected.length === 0) {
+      showToast('You can only delete photos you uploaded.');
+      return;
+    }
+
+    const previous = photos;
+    const deleteIdSet = new Set<string>(ownedSelected.map((p) => String(p.id)));
+    const next = photos.filter((p) => !deleteIdSet.has(p.id));
+    setPhotos(next);
+    writeGalleryCache(next);
+    exitSelectMode();
+
+    try {
+      // 1) Delete DB row FIRST and verify rows were actually deleted (catches silent RLS blocks!)
+      const { data: deletedRows, error } = await supabase
+        .from('event_photos')
+        .delete()
+        .in('id', Array.from(deleteIdSet))
+        .select('id');
+      if (error) throw error;
+      if (!deletedRows || deletedRows.length === 0) {
+        throw new Error(
+          'Delete blocked by database policy. Run database/eventsync_all_in_one.sql in Supabase SQL Editor.'
+        );
+      }
+
+      // 2) Only remove storage files after DB rows are confirmed deleted
+      const storagePaths = ownedSelected
+        .map((p) => {
+          const parts = p.url.split('/event-images/');
+          if (parts.length <= 1) return null;
+          return decodeURIComponent(parts[1].split('?')[0]);
+        })
+        .filter((x): x is string => Boolean(x));
+      if (storagePaths.length > 0) {
+        await supabase.storage.from('event-images').remove(storagePaths).catch(() => {});
+      }
+
+      showToast(`Deleted ${deletedRows.length} ${deletedRows.length === 1 ? 'photo' : 'photos'}.`);
+    } catch (error: any) {
+      setPhotos(previous);
+      writeGalleryCache(previous);
+      alert('Failed to delete selected photos: ' + error.message);
+    }
+  };
 
   useEffect(() => {
     fetchPhotos();
@@ -96,12 +218,27 @@ const GalleryScreen: React.FC = () => {
     writeGalleryCache(next);
 
     try {
+      // 1) Delete DB row FIRST and verify at least 1 row was deleted (catches silent RLS blocks!)
+      const { data: deletedRows, error } = await supabase
+        .from('event_photos')
+        .delete()
+        .eq('id', photo.id)
+        .select('id');
+      if (error) throw error;
+      if (!deletedRows || deletedRows.length === 0) {
+        throw new Error(
+          'Delete blocked by database policy. Run database/eventsync_all_in_one.sql in Supabase SQL Editor.'
+        );
+      }
+
+      // 2) Only remove storage file after DB row is confirmed deleted
       const urlParts = photo.url.split('/event-images/');
       if (urlParts.length > 1) {
-        await supabase.storage.from('event-images').remove([urlParts[1]]).catch(() => { });
+        const cleanPath = decodeURIComponent(urlParts[1].split('?')[0]);
+        await supabase.storage.from('event-images').remove([cleanPath]).catch(() => {});
       }
-      const { error } = await supabase.from('event_photos').delete().eq('id', photo.id);
-      if (error) throw error;
+
+      showToast('Photo deleted.');
     } catch (error: any) {
       setPhotos(previous);
       writeGalleryCache(previous);
@@ -162,56 +299,79 @@ const GalleryScreen: React.FC = () => {
         </div>
       )}
 
+      {/* Bulk Delete Confirmation Modal */}
+      {confirmBulkDelete && (
+        <div
+          className="m-backdrop z-[80] flex items-center justify-center p-4 animate-fade-in"
+          onClick={() => setConfirmBulkDelete(false)}
+        >
+          <div
+            className="m-sheet rounded-2xl p-6 w-full max-w-sm animate-pop-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-col items-center text-center gap-3.5">
+              <div className="size-12 rounded-xl bg-neo-coral text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center">
+                <span className="material-symbols-outlined text-[24px]">delete</span>
+              </div>
+              <div>
+                <h3 className="text-base font-black uppercase text-m-ink">
+                  Delete Selected Photos?
+                </h3>
+                <p className="text-sm text-m-ink-3 mt-1 font-medium">
+                  Only photos uploaded by you will be deleted.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 w-full mt-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(false)}
+                  className="m-btn-secondary w-full py-2.5 rounded-xl font-black uppercase text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBulkDelete}
+                  className="w-full py-2.5 rounded-xl font-black uppercase text-xs bg-neo-coral text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined text-[16px]">delete</span>
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast Feedback */}
+      {toastMsg && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[85] px-4 py-2 rounded-xl bg-neo-lime text-[#111111] border-2 border-[#111111] shadow-[3px_3px_0_#111111] text-xs font-black uppercase flex items-center gap-2 animate-pop-in">
+          <span className="material-symbols-outlined text-[16px]">check_circle</span>
+          <span>{toastMsg}</span>
+        </div>
+      )}
+
       {/* Fullscreen Photo Lightbox */}
       {selectedPhoto && (
         <div className="fixed inset-0 z-[70] bg-black flex flex-col animate-fade-in">
-          <div className="px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 flex justify-between items-center z-10 gap-3">
+          <div className="px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 flex justify-start items-center z-10 gap-2">
             <button
               type="button"
               onClick={() => setSelectedPhoto(null)}
               aria-label="Close photo"
-              className="flex items-center gap-1.5 px-3.5 h-10 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-black uppercase text-xs tracking-wider"
+              className="flex items-center gap-1.5 px-3 h-10 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-black uppercase text-xs tracking-wider"
             >
               <span className="material-symbols-outlined text-[18px]">close</span>
               <span>Close</span>
             </button>
-            {user?.id === selectedPhoto.userId && (
-              <button
-                type="button"
-                onClick={() => setConfirmDeletePhoto(selectedPhoto)}
-                aria-label="Delete photo"
-                className="flex items-center gap-1.5 px-3.5 h-10 rounded-xl bg-neo-coral text-white border-2 border-white/90 font-black uppercase text-xs tracking-wider"
-              >
-                <span className="material-symbols-outlined text-[18px]">delete</span>
-                <span>Delete</span>
-              </button>
-            )}
           </div>
 
-          <div className="flex-1 flex items-center justify-center p-4 min-h-0">
+          <div className="flex-1 flex items-center justify-center p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] min-h-0">
             <img
               src={selectedPhoto.url}
               alt={selectedPhoto.title}
-              className="max-w-full max-h-[75dvh] object-contain rounded-2xl"
+              className="max-w-full max-h-[82dvh] object-contain rounded-2xl"
             />
-          </div>
-
-          <div className="px-5 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex items-center justify-center">
-            <div className="flex items-center gap-3 border border-white/20 bg-white/10 px-4 py-3 rounded-2xl max-w-md w-full text-white">
-              {selectedPhoto.user.avatar ? (
-                <img src={selectedPhoto.user.avatar} className="size-9 rounded-full object-cover shrink-0" alt="Avatar" />
-              ) : (
-                <div className="size-9 rounded-full bg-white text-black flex items-center justify-center font-bold text-sm shrink-0">
-                  {selectedPhoto.user.initials}
-                </div>
-              )}
-              <div className="min-w-0">
-                <h2 className="text-sm font-black uppercase truncate">{selectedPhoto.title}</h2>
-                <p className="text-xs text-white/70 truncate">
-                  {selectedPhoto.user.handle} · {new Date(selectedPhoto.createdAt).toLocaleDateString()}
-                </p>
-              </div>
-            </div>
           </div>
         </div>
       )}
@@ -242,16 +402,34 @@ const GalleryScreen: React.FC = () => {
           </div>
         </header>
 
-        <section className="px-4 pt-4 pb-2">
+        <section className="px-4 pt-4 pb-2 space-y-2.5">
           {openFolder ? (
-            <button
-              type="button"
-              onClick={() => setOpenFolder(null)}
-              className="m-btn-secondary px-3.5 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider inline-flex items-center gap-1.5"
-            >
-              <span className="material-symbols-outlined text-[16px]">arrow_back</span>
-              Back to Folders
-            </button>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenFolder(null);
+                  exitSelectMode();
+                }}
+                className="m-btn-secondary px-3.5 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider inline-flex items-center gap-1.5"
+              >
+                <span className="material-symbols-outlined text-[16px]">arrow_back</span>
+                Back to Folders
+              </button>
+
+              <button
+                type="button"
+                onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+                className={`px-3.5 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider inline-flex items-center gap-1.5 border-2 border-[#111111] shadow-[2px_2px_0_#111111] ${
+                  selectMode ? 'bg-neo-lime text-[#111111]' : 'bg-neo-cobalt text-white'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[16px]">
+                  {selectMode ? 'close' : 'checklist'}
+                </span>
+                {selectMode ? 'Cancel' : 'Select'}
+              </button>
+            </div>
           ) : (
             <div className="flex gap-2">
               <button onClick={() => setActiveTab('Recent')} className={`m-chip ${activeTab === 'Recent' ? 'm-chip-active' : ''}`}>
@@ -262,6 +440,51 @@ const GalleryScreen: React.FC = () => {
               </button>
             </div>
           )}
+
+          {/* Multi-Select Action Bar (Download / Delete multiple photos) */}
+          {openFolder && selectMode && (() => {
+            const folderPhotos = filteredPhotos.filter((p) => (p.title || 'Ungrouped') === openFolder);
+            const selectedPhotos = folderPhotos.filter((p) => selectedIds.includes(p.id));
+            const ownedSelectedCount = selectedPhotos.filter((p) => p.userId === user?.id).length;
+            const allSelected = folderPhotos.length > 0 && selectedPhotos.length === folderPhotos.length;
+
+            return (
+              <div className="m-card rounded-2xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedIds(allSelected ? [] : folderPhotos.map((p) => p.id))
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-m-surface-2 border-2 border-[#111111] text-[11px] font-black uppercase tracking-wider text-m-ink shrink-0"
+                >
+                  {allSelected ? 'Clear All' : `Select All (${folderPhotos.length})`}
+                </button>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={selectedPhotos.length === 0 || downloading}
+                    onClick={() => handleDownloadPhotos(selectedPhotos)}
+                    className="px-3 py-1.5 rounded-lg bg-neo-cobalt text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] text-[11px] font-black uppercase tracking-wider inline-flex items-center gap-1 disabled:opacity-45"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">download</span>
+                    {downloading ? 'Saving...' : `Download (${selectedPhotos.length})`}
+                  </button>
+
+                  {ownedSelectedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBulkDelete(true)}
+                      className="px-3 py-1.5 rounded-lg bg-neo-coral text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] text-[11px] font-black uppercase tracking-wider inline-flex items-center gap-1"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">delete</span>
+                      Delete ({ownedSelectedCount})
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </section>
 
         <div className="flex-1 px-4 pb-10 mt-3 space-y-5">
@@ -301,63 +524,130 @@ const GalleryScreen: React.FC = () => {
                       </button>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                      {folderPhotos.map((photo) => (
-                        <div
-                          key={photo.id}
-                          onClick={() => setSelectedPhoto(photo)}
-                          className={`m-card m-card-interactive relative flex flex-col overflow-hidden rounded-2xl cursor-pointer ${deletingId === photo.id ? 'opacity-50 pointer-events-none' : ''
-                            }`}
-                        >
-                          <div className="relative aspect-square w-full bg-m-surface-2 overflow-hidden">
-                            <img
-                              src={photo.url}
-                              className="w-full h-full object-cover"
-                              alt={photo.title}
-                              loading="lazy"
-                              decoding="async"
-                            />
-                            {user?.id === photo.userId && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setConfirmDeletePhoto(photo);
-                                }}
-                                aria-label="Delete photo"
-                                className="absolute top-2 right-2 size-8 rounded-lg bg-neo-coral text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center z-10 active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
-                              >
-                                <span className="material-symbols-outlined text-[16px]">delete</span>
-                              </button>
-                            )}
-                          </div>
-
-                          <div className="ticket-perf bg-m-surface px-2.5 py-2 flex items-center gap-2">
-                            {photo.user.avatar ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5 sm:gap-6">
+                      {folderPhotos.map((photo) => {
+                        const isSelected = selectedIds.includes(photo.id);
+                        const isMenuOpen = openMenuId === photo.id;
+                        return (
+                          <div
+                            key={photo.id}
+                            onClick={() =>
+                              selectMode ? toggleSelectPhoto(photo.id) : setSelectedPhoto(photo)
+                            }
+                            className={`m-card m-card-interactive relative flex flex-col rounded-2xl cursor-pointer ${
+                              isMenuOpen ? 'z-40' : 'z-0'
+                            } ${
+                              deletingId === photo.id ? 'opacity-50 pointer-events-none' : ''
+                            } ${isSelected ? '!border-[#2563EB] ring-2 ring-[#2563EB]' : ''}`}
+                          >
+                            <div className="relative aspect-square w-full bg-m-surface-2 overflow-hidden rounded-t-[14px]">
                               <img
-                                src={photo.user.avatar}
-                                className="size-6 rounded-lg border border-[#111111] object-cover shrink-0"
-                                alt="Avatar"
+                                src={photo.url}
+                                className="w-full h-full object-cover"
+                                alt={photo.title}
+                                loading="lazy"
+                                decoding="async"
                               />
-                            ) : (
-                              <div className="size-6 rounded-lg bg-neo-cobalt text-white border border-[#111111] flex items-center justify-center text-[10px] font-black shrink-0">
-                                {photo.user.initials}
+
+                              {selectMode && (
+                                <span
+                                  aria-checked={isSelected}
+                                  role="checkbox"
+                                  className={`absolute top-2.5 left-2.5 size-7 rounded-lg border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center z-10 ${
+                                    isSelected ? 'bg-neo-lime text-[#111111]' : 'bg-white/95 text-transparent'
+                                  }`}
+                                >
+                                  <span className="material-symbols-outlined text-[16px]">check</span>
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="border-t-2 border-m-line bg-m-surface rounded-b-[14px] px-2.5 py-2 flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                {photo.user.avatar ? (
+                                  <img
+                                    src={photo.user.avatar}
+                                    className="size-6 rounded-lg border border-[#111111] object-cover shrink-0"
+                                    alt="Avatar"
+                                  />
+                                ) : (
+                                  <div className="size-6 rounded-lg bg-neo-cobalt text-white border border-[#111111] flex items-center justify-center text-[10px] font-black shrink-0">
+                                    {photo.user.initials}
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-[11px] font-black uppercase tracking-tight text-m-ink truncate leading-tight">
+                                    {photo.user.handle}
+                                  </p>
+                                  <p className="text-[10px] font-bold text-m-ink-3 tabular-nums leading-tight mt-0.5">
+                                    {new Date(photo.createdAt).toLocaleDateString('en-US', {
+                                      month: 'short',
+                                      day: 'numeric',
+                                    })}
+                                  </p>
+                                </div>
                               </div>
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <p className="text-[11px] font-black uppercase tracking-tight text-m-ink truncate leading-tight">
-                                {photo.user.handle}
-                              </p>
-                              <p className="text-[10px] font-bold text-m-ink-3 tabular-nums leading-tight mt-0.5">
-                                {new Date(photo.createdAt).toLocaleDateString('en-US', {
-                                  month: 'short',
-                                  day: 'numeric',
-                                })}
-                              </p>
+
+                              {!selectMode && (
+                                <div className="relative shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setOpenMenuId((prev) => (prev === photo.id ? null : photo.id));
+                                    }}
+                                    aria-label="More options"
+                                    className="size-7 rounded-lg hover:bg-m-surface-2 text-m-ink-2 flex items-center justify-center transition-colors"
+                                  >
+                                    <span className="material-symbols-outlined text-[18px]">more_vert</span>
+                                  </button>
+
+                                  {openMenuId === photo.id && (
+                                    <>
+                                      <div
+                                        className="fixed inset-0 z-20"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setOpenMenuId(null);
+                                        }}
+                                      />
+                                      <div
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="absolute right-0 bottom-9 z-50 w-40 bg-m-surface text-m-ink border-2 border-[#111111] shadow-[4px_4px_0_#111111] rounded-xl p-1.5 flex flex-col gap-1 animate-pop-in"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenMenuId(null);
+                                            void handleDownloadPhotos([photo]);
+                                          }}
+                                          className="w-full px-3 py-2 rounded-lg text-left text-xs font-black uppercase tracking-wider text-m-ink hover:bg-m-surface-2 flex items-center gap-2.5"
+                                        >
+                                          <span className="material-symbols-outlined text-[17px] text-[#2563EB]">download</span>
+                                          <span>Download</span>
+                                        </button>
+                                        {user?.id === photo.userId && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenMenuId(null);
+                                              setConfirmDeletePhoto(photo);
+                                            }}
+                                            className="w-full px-3 py-2 rounded-lg text-left text-xs font-black uppercase tracking-wider text-[#FF5C39] hover:bg-m-surface-2 flex items-center gap-2.5"
+                                          >
+                                            <span className="material-symbols-outlined text-[17px] text-[#FF5C39]">delete</span>
+                                            <span>Delete</span>
+                                          </button>
+                                        )}
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -375,7 +665,7 @@ const GalleryScreen: React.FC = () => {
               const folderColors = ['bg-neo-cobalt text-white', 'bg-neo-lime text-[#111111]', 'bg-neo-coral text-white'];
 
               return (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5 sm:gap-6">
                   {Object.entries(groups).map(([folderName, folderPhotos], idx) => {
                     const tabCls = folderColors[idx % folderColors.length];
                     const previews = folderPhotos.slice(0, 4);

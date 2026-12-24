@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 import { Event, Screen, Task } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -23,6 +24,27 @@ interface HomeScreenProps {
   initialSelectedDate?: string | null;
   onSyncPhotos?: (eventId: string) => void;
 }
+
+const getEventDayCountLabel = (event: Event) => {
+  const startKey = (event.date || '').split('T')[0];
+  const endKey = (event.endDate || event.date || '').split('T')[0];
+  const [sy, sm, sd] = startKey.split('-').map(Number);
+  const [ey, em, ed] = endKey.split('-').map(Number);
+  if (!sy || !sm || !sd) return 'All day';
+  const start = new Date(sy, sm - 1, sd);
+  const end = ey && em && ed ? new Date(ey, em - 1, ed) : start;
+  const diffDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+  const days = Math.max(1, diffDays);
+  return `${days} ${days === 1 ? 'Day' : 'Days'}`;
+};
+
+const getEventMetaTimeOrDays = (event: Event, formatTimeFn: (t: string) => string) => {
+  const raw = (event.time || '').trim();
+  if (!raw || raw === '00:00' || raw === '00:00:00') {
+    return { label: getEventDayCountLabel(event), icon: 'date_range' };
+  }
+  return { label: formatTimeFn(raw), icon: 'schedule' };
+};
 
 const getDateParts = (dateStr: string) => {
   const parts = dateStr.split('-').map(Number);
@@ -145,6 +167,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
   const initDateStr = `${initDate.getFullYear()}-${String(initDate.getMonth() + 1).padStart(2, '0')}-${String(initDate.getDate()).padStart(2, '0')}`;
   const [selectedDate, setSelectedDate] = useState<string | null>(initDateStr);
   const [activeFilter, setActiveFilter] = useState<'all' | 'date' | 'this_week' | 'pending' | 'done'>('all');
+  const [selectedEventDetail, setSelectedEventDetail] = useState<Event | null>(null);
 
   const toLocalDateKey = (dateStr?: string) => {
     if (!dateStr) return '';
@@ -366,9 +389,13 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
   const mapEventRow = (e: any): Event => ({
     id: e.id,
     title: e.title,
+    description: e.description || undefined,
     date: e.date,
-    time: e.time,
+    endDate: e.end_date || undefined,
+    time: e.time || '',
+    venue: e.venue || undefined,
     location: e.location,
+    mapLink: e.map_link || undefined,
     imageUrl: e.image_url || 'https://picsum.photos/seed/event/800/600',
     category: e.category || 'General',
     creatorId: e.creator_id,
@@ -416,6 +443,19 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
     }
   };
 
+  const getEventDateTime = (event: Event) => {
+    const key = toLocalDateKey(event.date);
+    const [y, m, d] = key.split('-').map(Number);
+    if (!y || !m || !d) return null;
+    const [hh, mm] = (event.time || '23:59').split(':').map(Number);
+    return new Date(y, m - 1, d, Number.isNaN(hh) ? 23 : hh, Number.isNaN(mm) ? 59 : mm);
+  };
+
+  const isEventCompleted = (event: Event) => {
+    const dt = getEventDateTime(event);
+    return dt ? dt.getTime() < Date.now() : false;
+  };
+
   useEffect(() => {
     let filtered = allEvents;
     if (searchQuery.trim()) {
@@ -426,23 +466,21 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
         e.category?.toLowerCase().includes(q)
       );
     }
+
+    const active = filtered
+      .filter(e => !isEventCompleted(e))
+      .sort((a, b) => (getEventDateTime(a)?.getTime() ?? Infinity) - (getEventDateTime(b)?.getTime() ?? Infinity));
+
+    const past = filtered
+      .filter(e => isEventCompleted(e))
+      .sort((a, b) => (getEventDateTime(b)?.getTime() ?? 0) - (getEventDateTime(a)?.getTime() ?? 0));
+
     if (showAllFeatured) {
-      setFeaturedEvents(filtered);
+      setFeaturedEvents([...active, ...past]);
       setRecommendedEvents([]);
     } else {
-      const now = new Date();
-      const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      setFeaturedEvents(filtered.slice(0, 3));
-      // Only show upcoming / today events in "More Passes" (exclude completed/past events)
-      setRecommendedEvents(
-        filtered
-          .slice(3)
-          .filter(e => {
-            const key = toLocalDateKey(e.date);
-            return !key || key >= todayKey;
-          })
-          .sort((a, b) => toLocalDateKey(a.date).localeCompare(toLocalDateKey(b.date)))
-      );
+      setFeaturedEvents([...active, ...past].slice(0, 3));
+      setRecommendedEvents(active.slice(3));
     }
   }, [allEvents, searchQuery, showAllFeatured]);
 
@@ -1119,17 +1157,18 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
                 const now = new Date();
                 const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
                 const eventKey = toLocalDateKey(event.date);
-                const statusTag =
-                  eventKey === todayKey
+                const completed = isEventCompleted(event);
+                const statusTag = completed
+                  ? { label: 'HOSTED', cls: 'bg-m-surface text-m-ink' }
+                  : eventKey === todayKey
                     ? { label: 'TODAY', cls: 'bg-neo-coral text-white' }
-                    : eventKey > todayKey
-                      ? { label: 'UPCOMING', cls: 'bg-neo-cobalt text-white' }
-                      : { label: 'HOSTED', cls: 'bg-m-surface text-m-ink' };
+                    : { label: 'UPCOMING', cls: 'bg-neo-cobalt text-white' };
 
                 return (
                   <div
                     key={event.id}
-                    className={`m-card m-card-interactive snap-start shrink-0 rounded-2xl overflow-hidden flex flex-col h-[270px] will-change-transform ${showAllFeatured ? 'w-full' : 'w-[88%] sm:w-[360px]'
+                    onClick={() => setSelectedEventDetail(event)}
+                    className={`m-card m-card-interactive snap-start shrink-0 rounded-2xl overflow-hidden flex flex-col h-[270px] will-change-transform cursor-pointer ${showAllFeatured ? 'w-full' : 'w-[88%] sm:w-[360px]'
                       }`}
                     style={{ transform: 'translateZ(0)' }}
                   >
@@ -1155,7 +1194,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
                             {event.category || 'FEATURED'}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                           <ReminderButton eventId={event.id} googleEventId={event.googleCalendarEventId} className="scale-90" />
                         </div>
                       </div>
@@ -1172,8 +1211,15 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
                             {event.title}
                           </h3>
                           <p className="text-xs font-bold text-white/90 truncate flex items-center gap-1 tabular-nums">
-                            <span className="material-symbols-outlined text-[13px]">schedule</span>
-                            {formatTime(event.time)} · {event.location}
+                            {(() => {
+                              const meta = getEventMetaTimeOrDays(event, formatTime);
+                              return (
+                                <>
+                                  <span className="material-symbols-outlined text-[13px]">{meta.icon}</span>
+                                  {meta.label} · {event.venue || event.location}
+                                </>
+                              );
+                            })()}
                           </p>
                         </div>
                       </div>
@@ -1183,7 +1229,11 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
                     <div className="ticket-perf shrink-0 px-4 py-2.5 flex items-center justify-between gap-2.5 bg-m-surface">
                       <div className="barcode-h h-7 w-24 sm:w-28 shrink-0 rounded-[1px] opacity-90" />
                       <button
-                        onClick={() => (onSyncPhotos ? onSyncPhotos(event.id) : onNavigate('gallery'))}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onSyncPhotos) onSyncPhotos(event.id);
+                          else onNavigate('gallery');
+                        }}
                         className="bg-neo-cobalt border-2 border-[#111111] shadow-[2px_2px_0_#111111] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-transform rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shrink-0"
                       >
                         <span>Sync Photos</span>
@@ -1493,6 +1543,172 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, initialSelectedDate
           </section>
         )}
       </div>
+
+      {/* Featured Event Details Modal */}
+      {selectedEventDetail && (() => {
+        const dp = getDateParts(selectedEventDetail.date);
+        const now = new Date();
+        const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const eventKey = toLocalDateKey(selectedEventDetail.date);
+        const completed = isEventCompleted(selectedEventDetail);
+        const statusTag = completed
+          ? { label: 'HOSTED', cls: 'bg-m-surface text-m-ink' }
+          : eventKey === todayKey
+            ? { label: 'TODAY', cls: 'bg-neo-coral text-white' }
+            : { label: 'UPCOMING', cls: 'bg-neo-cobalt text-white' };
+
+        return createPortal(
+          <div
+            data-theme={theme}
+            className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4 sm:p-6 animate-fade-in"
+            onClick={() => setSelectedEventDetail(null)}
+          >
+            <div
+              className="m-sheet w-full max-w-[400px] sm:max-w-md rounded-3xl overflow-hidden max-h-[82svh] sm:max-h-[86vh] flex flex-col animate-pop-in"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Cover Header */}
+              <div className="relative h-40 sm:h-48 bg-black shrink-0 overflow-hidden">
+                <img
+                  src={selectedEventDetail.imageUrl}
+                  alt={selectedEventDetail.title}
+                  className="w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/30" />
+
+                <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className={`${statusTag.cls} border-2 border-[#111111] shadow-[2px_2px_0_#111111] rounded-lg px-2 py-0.5 text-[10px] font-black uppercase tracking-wider shrink-0`}>
+                      {statusTag.label}
+                    </span>
+                    <span className="bg-neo-lime text-[#111111] border-2 border-[#111111] shadow-[2px_2px_0_#111111] rounded-lg px-2 py-0.5 text-[10px] font-black uppercase tracking-wider truncate">
+                      {selectedEventDetail.category || 'EVENT'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEventDetail(null)}
+                    aria-label="Close event details"
+                    className="size-8 rounded-lg bg-neo-coral text-white border-2 border-[#111111] shadow-[2px_2px_0_#111111] flex items-center justify-center shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">close</span>
+                  </button>
+                </div>
+
+                <div className="absolute bottom-3 left-3 right-3 flex items-end gap-2.5 text-white">
+                  <div className="bg-neo-cobalt border-2 border-[#111111] shadow-[3px_3px_0_#111111] rounded-xl w-13 py-1.5 px-1 flex flex-col items-center justify-center shrink-0">
+                    <span className="text-[9px] font-black tracking-wider leading-none">{dp.dow}</span>
+                    <span className="text-xl font-black leading-none my-0.5 tabular-nums">{dp.day}</span>
+                    <span className="text-[9px] font-black tracking-wider leading-none">{dp.month}</span>
+                  </div>
+                  <h2 className="text-lg sm:text-xl font-black uppercase leading-tight tracking-tight line-clamp-2 flex-1">
+                    {selectedEventDetail.title}
+                  </h2>
+                </div>
+              </div>
+
+              {/* Scrollable Details Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto bg-m-surface border-t-2 border-m-line p-4 sm:p-5 space-y-3.5">
+                <div className="space-y-2.5">
+                  <div className="flex items-start gap-3">
+                    <span className="size-9 rounded-xl bg-neo-lime text-[#111111] border-2 border-[#111111] flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined text-[18px]">schedule</span>
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-m-ink-3">Date &amp; Time</p>
+                      <p className="text-sm font-black text-m-ink tabular-nums">
+                        {formatSelectedDateLabel(selectedEventDetail.date)}
+                        {selectedEventDetail.endDate && selectedEventDetail.endDate !== selectedEventDetail.date
+                          ? ` – ${formatSelectedDateLabel(selectedEventDetail.endDate)}`
+                          : ''}
+                        {` · ${getEventMetaTimeOrDays(selectedEventDetail, formatTime).label}`}
+                      </p>
+                    </div>
+                  </div>
+
+                  {selectedEventDetail.venue && (
+                    <div className="flex items-start gap-3">
+                      <span className="size-9 rounded-xl bg-neo-coral text-white border-2 border-[#111111] flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined text-[18px]">apartment</span>
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-m-ink-3">Venue</p>
+                        <p className="text-sm font-black text-m-ink break-words">{selectedEventDetail.venue}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedEventDetail.location && (() => {
+                    const rawLoc = selectedEventDetail.location.trim();
+                    const isUrl = /^https?:\/\//i.test(rawLoc) || /^(maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.|www\.google\.[a-z.]+\/maps|google\.[a-z.]+\/maps)/i.test(rawLoc);
+                    const normalizedUrl = /^https?:\/\//i.test(rawLoc) ? rawLoc : `https://${rawLoc}`;
+                    const queryText = [selectedEventDetail.venue?.trim(), isUrl ? '' : rawLoc].filter(Boolean).join(', ');
+                    const mapHref = isUrl
+                      ? normalizedUrl
+                      : selectedEventDetail.mapLink
+                        ? (/^https?:\/\//i.test(selectedEventDetail.mapLink) ? selectedEventDetail.mapLink : `https://${selectedEventDetail.mapLink}`)
+                        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(queryText || rawLoc)}`;
+                    return (
+                      <div className="flex items-start gap-3">
+                        <span className="size-9 rounded-xl bg-neo-cobalt text-white border-2 border-[#111111] flex items-center justify-center shrink-0">
+                          <span className="material-symbols-outlined text-[18px]">location_on</span>
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[10px] font-black uppercase tracking-widest text-m-ink-3">Location</p>
+                          <a
+                            href={mapHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 text-sm font-black text-neo-cobalt hover:underline break-words"
+                          >
+                            <span>{isUrl ? 'Open in Maps' : rawLoc}</span>
+                            <span className="material-symbols-outlined text-[15px] shrink-0">open_in_new</span>
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {selectedEventDetail.description && (
+                  <div className="pt-3 border-t-2 border-dashed border-m-line">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-m-ink-3 mb-1.5">About</p>
+                    <p className="text-sm font-medium text-m-ink-2 leading-relaxed whitespace-pre-wrap break-words">
+                      {selectedEventDetail.description}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Pinned Footer Actions */}
+              <div className="shrink-0 grid grid-cols-2 gap-2.5 p-3.5 sm:p-4 border-t-2 border-m-line bg-m-surface">
+                <button
+                  type="button"
+                  onClick={() => setSelectedEventDetail(null)}
+                  className="m-btn-secondary py-2.5 rounded-xl text-xs font-black uppercase"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const evId = selectedEventDetail.id;
+                    setSelectedEventDetail(null);
+                    if (onSyncPhotos) onSyncPhotos(evId);
+                    else onNavigate('gallery');
+                  }}
+                  className="m-btn-primary py-2.5 rounded-xl text-xs font-black uppercase flex items-center justify-center gap-1"
+                >
+                  <span>Sync Photos</span>
+                  <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
 
       {showTicketsModal && <TicketsListModal onClose={() => setShowTicketsModal(false)} />}
       {showInvitesModal && <InvitesModal events={allEvents} onClose={() => setShowInvitesModal(false)} />}

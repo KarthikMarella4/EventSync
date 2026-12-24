@@ -20,8 +20,11 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
   const [isPublishing, setIsPublishing] = useState(false);
 
   const [date, setDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [includeTime, setIncludeTime] = useState(false);
   const [time, setTime] = useState('');
   const [endTime, setEndTime] = useState('');
+  const [venue, setVenue] = useState('');
   const [location, setLocation] = useState('');
   const [timeHour, setTimeHour] = useState('12');
   const [timeMinute, setTimeMinute] = useState('00');
@@ -44,9 +47,12 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
       setDescription(initialEvent.description || '');
       setActiveCategory(initialEvent.category || '');
       setDate(initialEvent.date || '');
+      setEndDate(initialEvent.endDate || initialEvent.end_date || initialEvent.date || '');
+      setVenue(initialEvent.venue || '');
       setLocation(initialEvent.location || '');
       setCoverImage(initialEvent.imageUrl || initialEvent.image_url || null);
       if (initialEvent.time) {
+        setIncludeTime(true);
         const [h, m] = initialEvent.time.split(':');
         const hour = parseInt(h, 10);
         setTimeHour((hour % 12 || 12).toString());
@@ -57,6 +63,8 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
         setEndTimeHour((endHour24 % 12 || 12).toString());
         setEndTimeMinute(m || '00');
         setEndTimeAmPm(endHour24 >= 12 ? 'PM' : 'AM');
+      } else {
+        setIncludeTime(false);
       }
     }
   }, [initialEvent]);
@@ -71,6 +79,13 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
 
   const categories = ['Party', 'Music', 'Workshop', 'Business', 'Social'];
 
+  const handleStartDateChange = (nextDate: string) => {
+    setDate(nextDate);
+    if (!endDate || endDate < nextDate) {
+      setEndDate(nextDate);
+    }
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
@@ -84,14 +99,20 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
 
   const publishEvent = async () => {
     if (!user) return alert('You must be logged in to create an event.');
-    if (!title || !description || !date || !time || !endTime || !location || !activeCategory.trim()) {
-      return alert('Please fill in all fields (Title, Date, Start/End Time, Location, Category, Description)');
+    if (!title || !description || !date || !location || !activeCategory.trim() || (includeTime && (!time || !endTime))) {
+      return alert('Please fill in all required fields (Title, Category, Location, Date, About' + (includeTime ? ', Start/End Time' : '') + ')');
     }
-    const checkStart = new Date(`${date}T${time}`);
-    const checkEnd = new Date(`${date}T${endTime}`);
-    // Handle overnight events (e.g., 7:00 PM → 12:59 AM or 10:00 PM → 2:00 AM)
-    if (checkEnd.getTime() <= checkStart.getTime()) {
-      checkEnd.setDate(checkEnd.getDate() + 1);
+    const effectiveEndDate = endDate || date;
+    if (effectiveEndDate < date) {
+      return alert('Date To must be on or after Date From.');
+    }
+    if (includeTime) {
+      const checkStart = new Date(`${date}T${time}`);
+      const checkEnd = new Date(`${effectiveEndDate}T${endTime}`);
+      // Handle overnight events (e.g., 7:00 PM → 12:59 AM or 10:00 PM → 2:00 AM)
+      if (effectiveEndDate === date && checkEnd.getTime() <= checkStart.getTime()) {
+        checkEnd.setDate(checkEnd.getDate() + 1);
+      }
     }
     setIsPublishing(true);
     try {
@@ -103,16 +124,61 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
         imageUrl = supabase.storage.from('event-images').getPublicUrl(filePath).data.publicUrl;
       }
 
-      const eventData = { title, description, category: activeCategory, date, time, location, image_url: imageUrl, creator_id: user.id };
+      const eventData: Record<string, any> = {
+        title,
+        description,
+        category: activeCategory.trim(),
+        date,
+        end_date: effectiveEndDate,
+        time: includeTime ? time : null,
+        venue: venue.trim() || null,
+        location: location.trim(),
+        image_url: imageUrl,
+        creator_id: user.id,
+      };
+      const isMissingColError = (err: any) =>
+        typeof err?.message === 'string' && err.message.includes('in the schema cache');
+      const isTimeNotNullError = (err: any) =>
+        typeof err?.message === 'string' && err.message.includes('column "time"') && err.message.includes('not-null constraint');
+      const stripMissingCol = (payload: Record<string, any>, err: any) => {
+        if (isTimeNotNullError(err) && payload.time === null) {
+          return { ...payload, time: '00:00' };
+        }
+        const match = err?.message?.match(/'([^']+)' column/);
+        if (match && match[1] in payload) {
+          const next = { ...payload };
+          delete next[match[1]];
+          return next;
+        }
+        return null;
+      };
+
       if (initialEvent) {
-        const { error: updateError } = await supabase.from('events').update(eventData).eq('id', initialEvent.id);
+        let payload = eventData;
+        let { error: updateError } = await supabase.from('events').update(payload as any).eq('id', initialEvent.id);
+        for (let i = 0; i < 4 && updateError && (isMissingColError(updateError) || isTimeNotNullError(updateError)); i++) {
+          const nextPayload = stripMissingCol(payload, updateError);
+          if (!nextPayload) break;
+          payload = nextPayload;
+          ({ error: updateError } = await supabase.from('events').update(payload as any).eq('id', initialEvent.id));
+        }
         if (updateError) throw updateError;
         alert('Event updated successfully!');
       } else {
-        const insertPromise = supabase.from('events').insert(eventData).select().single();
-        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Request timed out - check your internet connection')), 10000));
-        // @ts-ignore
-        const { data: newSupabaseEvent, error: insertError } = await Promise.race([insertPromise, timeoutPromise]);
+        const doInsert = async (payload: Record<string, any>): Promise<any> => {
+          const insertPromise = supabase.from('events').insert(payload as any).select().single();
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Request timed out - check your internet connection')), 10000));
+          // @ts-ignore
+          return await Promise.race([insertPromise, timeoutPromise]);
+        };
+        let payload = eventData;
+        let { data: newSupabaseEvent, error: insertError } = await doInsert(payload);
+        for (let i = 0; i < 4 && insertError && (isMissingColError(insertError) || isTimeNotNullError(insertError)); i++) {
+          const nextPayload = stripMissingCol(payload, insertError);
+          if (!nextPayload) break;
+          payload = nextPayload;
+          ({ data: newSupabaseEvent, error: insertError } = await doInsert(payload));
+        }
         if (insertError) throw insertError;
 
         try {
@@ -120,17 +186,34 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
           const providerToken = session?.provider_token;
           if (providerToken) {
             const syncPromise = (async () => {
-              const startDateTime = new Date(`${date}T${time}`);
-              const endDateTime = new Date(`${date}T${endTime}`);
-              if (endDateTime.getTime() <= startDateTime.getTime()) {
-                endDateTime.setDate(endDateTime.getDate() + 1);
-              }
               let finalDesc = description;
               if (imageUrl) finalDesc += `\n\nEvent Image: ${imageUrl}`;
-              const googleEventId = await createCalendarEvent({
-                title, description: finalDesc, location,
-                startTime: startDateTime.toISOString(), endTime: endDateTime.toISOString(),
-              }, providerToken);
+              const calendarLocation = [venue.trim(), location.trim()].filter(Boolean).join(', ');
+
+              let googleEventId: string | undefined;
+              if (includeTime) {
+                const startDateTime = new Date(`${date}T${time}`);
+                const endDateTime = new Date(`${effectiveEndDate}T${endTime}`);
+                if (effectiveEndDate === date && endDateTime.getTime() <= startDateTime.getTime()) {
+                  endDateTime.setDate(endDateTime.getDate() + 1);
+                }
+                googleEventId = await createCalendarEvent({
+                  title,
+                  description: finalDesc,
+                  location: calendarLocation,
+                  startTime: startDateTime.toISOString(),
+                  endTime: endDateTime.toISOString(),
+                }, providerToken);
+              } else {
+                googleEventId = await createCalendarEvent({
+                  title,
+                  description: finalDesc,
+                  location: calendarLocation,
+                  isAllDay: true,
+                  startDate: date,
+                  endDate: effectiveEndDate,
+                }, providerToken);
+              }
               if (googleEventId) await supabase.from('events').update({ google_calendar_event_id: googleEventId }).eq('id', newSupabaseEvent.id);
               return googleEventId;
             })();
@@ -145,10 +228,12 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
         }
       }
 
+      const dateLabel = effectiveEndDate !== date ? `${date} to ${effectiveEndDate}` : date;
+      const bodyText = includeTime ? `Happening on ${dateLabel} at ${time}` : `All-day reminder on ${dateLabel}`;
       if (Notification.permission === 'granted') {
-        sendNotification('Event Published: ' + title, { body: `Happening on ${date} at ${time}`, icon: '/pwa-192x192.png' });
+        sendNotification('Event Published: ' + title, { body: bodyText, icon: '/pwa-192x192.png' });
       } else if (Notification.permission !== 'denied') {
-        Notification.requestPermission().then(p => { if (p === 'granted') sendNotification('Event Published: ' + title, { body: `Happening on ${date} at ${time}`, icon: '/pwa-192x192.png' }); });
+        Notification.requestPermission().then(p => { if (p === 'granted') sendNotification('Event Published: ' + title, { body: bodyText, icon: '/pwa-192x192.png' }); });
       }
       if (onEventCreated) onEventCreated(date);
       onClose();
@@ -201,12 +286,74 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
           <input value={title} onChange={(e) => setTitle(e.target.value)} className="m-input w-full h-11 px-4 rounded-xl text-sm font-semibold outline-none" placeholder="e.g., Summer Rooftop Party" type="text" />
         </div>
 
+        <div className="space-y-2">
+          <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">Category</label>
+          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+            {categories.map(cat => (
+              <button key={cat} type="button" onClick={() => setActiveCategory(cat)} className={`m-chip ${activeCategory === cat ? 'm-chip-active' : ''}`}>
+                {cat}
+              </button>
+            ))}
+          </div>
+          <input value={activeCategory} onChange={(e) => setActiveCategory(e.target.value)} className="m-input w-full h-10 px-4 rounded-xl text-sm font-medium outline-none" placeholder="Or type custom category..." type="text" />
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">Venue</label>
+          <div className="relative">
+            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-m-ink-3 material-symbols-outlined text-[18px]">apartment</span>
+            <input value={venue} onChange={(e) => setVenue(e.target.value)} className="m-input w-full h-11 pl-10 pr-4 rounded-xl text-sm font-medium outline-none" placeholder="e.g. Sunset Rooftop Terrace" type="text" />
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">Location</label>
+          <div className="relative">
+            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-m-ink-3 material-symbols-outlined text-[18px]">location_on</span>
+            <input value={location} onChange={(e) => setLocation(e.target.value)} className="m-input w-full h-11 pl-10 pr-4 rounded-xl text-sm font-medium outline-none" placeholder="e.g. Central Park, NY or Google Maps link" type="text" />
+          </div>
+        </div>
+
         <div className="space-y-3.5">
-          <div className="space-y-1.5">
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">Date</label>
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="m-input w-full h-11 px-4 rounded-xl text-sm font-semibold outline-none" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">Date From</label>
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => handleStartDateChange(e.target.value)}
+                className="m-input w-full h-11 px-4 rounded-xl text-sm font-semibold outline-none"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">Date To</label>
+              <input
+                type="date"
+                value={endDate}
+                min={date || undefined}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="m-input w-full h-11 px-4 rounded-xl text-sm font-semibold outline-none"
+              />
+            </div>
           </div>
 
+          {/* Optional Time Checkbox */}
+          <label className="flex items-center gap-3 p-3 rounded-xl border-2 border-[#111111] bg-m-surface-2 shadow-[2px_2px_0_#111111] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeTime}
+              onChange={(e) => setIncludeTime(e.target.checked)}
+              className="size-4 accent-[#2563EB] rounded cursor-pointer shrink-0"
+            />
+            <div className="min-w-0">
+              <p className="text-xs font-black uppercase tracking-wider text-m-ink leading-tight">Add specific time</p>
+              <p className="text-[11px] font-medium text-m-ink-3 leading-tight mt-0.5">
+                {includeTime ? 'Set start and end time below' : 'Unchecked: all-day reminder only on Calendar'}
+              </p>
+            </div>
+          </label>
+
+          {includeTime && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {/* Start Time */}
             <div className="space-y-1.5">
@@ -277,7 +424,7 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
             <div className="space-y-1.5">
               <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">
                 Ends <span className="text-m-ink font-black ml-1 tabular-nums">({endTimeHour}:{(endTimeMinute || '00').padStart(2, '0')} {endTimeAmPm})</span>
-                {time && endTime && endTime <= time && (
+                {(!endDate || endDate === date) && time && endTime && endTime <= time && (
                   <span className="ml-1.5 text-[10px] font-black text-[#2563EB]">+1 day</span>
                 )}
               </label>
@@ -341,26 +488,7 @@ const CreateEventScreen: React.FC<CreateEventScreenProps> = ({ onClose, onEventC
               </div>
             </div>
           </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">Location</label>
-          <div className="relative">
-            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-m-ink-3 material-symbols-outlined text-[18px]">location_on</span>
-            <input value={location} onChange={(e) => setLocation(e.target.value)} className="m-input w-full h-11 pl-10 pr-4 rounded-xl text-sm font-medium outline-none" placeholder="e.g. Central Park, NY" type="text" />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <label className="block text-[11px] font-bold uppercase tracking-wider text-m-ink-3">Category</label>
-          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-            {categories.map(cat => (
-              <button key={cat} type="button" onClick={() => setActiveCategory(cat)} className={`m-chip ${activeCategory === cat ? 'm-chip-active' : ''}`}>
-                {cat}
-              </button>
-            ))}
-          </div>
-          <input value={activeCategory} onChange={(e) => setActiveCategory(e.target.value)} className="m-input w-full h-10 px-4 rounded-xl text-sm font-medium outline-none" placeholder="Or type custom category..." type="text" />
+          )}
         </div>
 
         <div className="space-y-1.5">

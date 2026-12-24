@@ -52,9 +52,13 @@ export type EventRow = {
   category: string | null;
   /** `date` is a text column in the schema, not a Postgres date. Format: YYYY-MM-DD. */
   date: string | null;
+  /** Optional `YYYY-MM-DD` end date for multi-day events. */
+  end_date?: string | null;
   /** `time` is a text column too. Format: HH:MM. */
   time: string | null;
+  venue?: string | null;
   location: string | null;
+  map_link?: string | null;
   image_url: string | null;
   creator_id: string;
   google_calendar_event_id: string | null;

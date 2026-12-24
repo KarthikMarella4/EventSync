@@ -38,6 +38,7 @@ const DashboardScreen: React.FC<DashboardScreenProps> = ({ onEditEvent }) => {
           date: e.date,
           time: e.time,
           location: e.location,
+          venue: e.venue || undefined,
           imageUrl: e.image_url || 'https://picsum.photos/seed/event/800/600',
           category: e.category || 'General',
           creatorId: e.creator_id,
